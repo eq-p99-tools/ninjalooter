@@ -278,14 +278,30 @@ def compose_ranges(ranges: list, text: str) -> list:
     return combined_texts
 
 
+def select_item_spans(spans: list) -> list:
+    """Longest non-overlapping matches, in the order they appear.
+
+    Overlapping hits used to be stitched into one slice of the log line. A short
+    name that sits across two real items then glues them together. "Djinni Blood"
+    is inside "Bottled Djinni Bloodstained Hilt", so that line became one drop
+    named "Bottled Djinni Bloodstained Hilt".
+    """
+    ordered = sorted(spans, key=lambda span: (span[0] - span[1], span[0]))
+    chosen = []
+    for start, end in ordered:
+        if any(start < other_end and other_start < end for other_start, other_end in chosen):
+            continue
+        chosen.append((start, end))
+    chosen.sort()
+    return chosen
+
+
 def get_items_from_text(text: str) -> list:
-    found_items = config.TRIE.search_all(text)
-    found_items = list(found_items)
-    match_ranges = []
-    for item in found_items:
-        match_ranges.append((item[1], len(item[0]) + item[1]))
-    item_names = compose_ranges(match_ranges, text)
-    return item_names
+    spans = []
+    for match in config.TRIE.search_all(text):
+        keyword, start = match[0], match[1]
+        spans.append((start, start + len(keyword)))
+    return [text[start:end] for start, end in select_item_spans(spans)]
 
 
 def strip_items_from_text(text: str, items: list) -> str:

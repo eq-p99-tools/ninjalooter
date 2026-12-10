@@ -196,6 +196,31 @@ class TestUtils(base.NLTestBase):
         items = utils.get_items_from_text("just some random chatting")
         self.assertEqual([], items)
 
+    def test_select_item_spans_drops_a_name_that_bridges_two_items(self):
+        bottled = "Bottled Djinni"
+        blood = "Djinni Blood"
+        hilt = "Bloodstained Hilt"
+        text = f"{bottled} {hilt}"
+        bridge_at = text.index(blood)
+        spans = [
+            (0, len(bottled)),
+            (bridge_at, bridge_at + len(blood)),
+            (text.index(hilt), text.index(hilt) + len(hilt)),
+        ]
+        self.assertEqual(
+            [(0, len(bottled)), (text.index(hilt), text.index(hilt) + len(hilt))],
+            utils.select_item_spans(spans),
+        )
+
+    def test_get_items_from_text_keeps_linked_items_separate(self):
+        utils.setup_aho()
+        text = "Bottled Djinni Bloodstained Hilt Crown of Elemental Mastery"
+        items = utils.get_items_from_text(text)
+        self.assertEqual(
+            ["Bottled Djinni", "Bloodstained Hilt", "Crown of Elemental Mastery"],
+            items,
+        )
+
     def test_datetime_to_eq_format(self):
         dt = datetime.datetime(2020, 8, 16, 22, 46, 32)
         config.EXPORT_TIME_IN_EASTERN = False
@@ -525,11 +550,19 @@ class TestAlertSound(base.NLTestBase):
         app = QApplication.instance() or QApplication([])
         player = AlertSoundPlayer()
         player.play(os.path.join(config.PROJECT_DIR, "data", "sounds", "missing.mp3"))
-        self.assertEqual([], player._players)
+        self.assertEqual([], player._cues)
 
-        player.play(config.NEW_DROP_SOUND)
-        self.assertEqual(1, len(player._players))
-        self.assertTrue(player._players[0].source().toLocalFile().endswith("new_drop.mp3"))
-        player._discard(player._players[0])
+        for _ in range(10):
+            player.play(config.NEW_DROP_SOUND)
+        self.assertEqual(2, len(player._cues))
+        self.assertTrue(player._cues[0].player.source().toLocalFile().endswith("new_drop.mp3"))
+
+        cue = player._cues[0]
+        playing = cue.player.PlaybackState.PlayingState
+        stopped = cue.player.PlaybackState.StoppedState
+        cue.player.playbackStateChanged.emit(playing)
+        cue.player.playbackStateChanged.emit(stopped)
         app.processEvents()
-        self.assertEqual([], player._players)
+        self.assertFalse(cue.busy)
+        player.play(config.NEW_DROP_SOUND)
+        self.assertEqual(2, len(player._cues))

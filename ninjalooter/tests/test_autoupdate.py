@@ -181,6 +181,12 @@ class TestAutoUpdate(base.NLTestBase):
         bugfixes_at = html.index("<h2>Bugfixes / Minor Changes</h2>")
         self.assertLess(html.index("</ul>", features_at), bugfixes_at)
 
+    def test_release_build_metadata_enables_the_console_for_an_rc(self):
+        self.assertEqual("console", config.release_build_metadata("rc3", None))
+        self.assertEqual("console", config.release_build_metadata("rc3", "console"))
+        self.assertIsNone(config.release_build_metadata(None, None))
+        self.assertEqual("extra", config.release_build_metadata(None, "extra"))
+
     def test_is_upgrade_available_stable_over_rc_console_build(self):
         local = semver.VersionInfo.parse("1.18.0-rc11+console")
         remote = semver.VersionInfo.parse("1.18.0")
