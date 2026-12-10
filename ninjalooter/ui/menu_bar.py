@@ -456,6 +456,9 @@ class MenuBar(QMenuBar):
         if app:
             apply_app_theme(app, dark_mode=config.DARK_MODE)
             apply_windows_window_frame(self._window, dark_mode=config.DARK_MODE)
+            log_frame = getattr(self._window, "log_frame", None)
+            if log_frame is not None:
+                log_frame.refilter()
 
     def _on_native_file_dialogs(self, checked: bool):
         config.NATIVE_FILE_DIALOGS = checked
