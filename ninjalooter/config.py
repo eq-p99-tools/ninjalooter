@@ -13,8 +13,8 @@ from ninjalooter import constants
 SEMVER = semver.VersionInfo(
     major=1,
     minor=18,
-    patch=4,
-    prerelease="rc2",
+    patch=5,
+    prerelease="rc1",
     build="console",
 )
 VERSION = str(SEMVER)
