@@ -38,13 +38,12 @@ jobs:
           pip install "semver>=3.0.1"
           python - <<'PY'
           import os, re, semver
-          from ninjalooter.config import release_build_metadata
           tag = os.environ["RELEASE_TAG"].lstrip("v")
           v = semver.Version.parse(tag)
-          metadata = release_build_metadata(v.prerelease, v.build)
+          # Console is explicit: only a tag that already has build metadata,
+          # such as 1.18.5-rc1+console, opens a console window.
           pre = repr(v.prerelease) if v.prerelease else "None"
-          build = repr(metadata) if metadata else "None"
-          print(f"Console build: {bool(metadata)}")
+          build = repr(v.build) if v.build else "None"
           path = "ninjalooter/config.py"
           with open(path, "r", encoding="utf-8") as f:
               content = f.read()
@@ -143,8 +142,7 @@ jobs:
         run: |
           ZIP="${{ steps.release_zip.outputs.path }}"
           NAME="${{ steps.release_zip.outputs.name }}"
-          # A prerelease zip is named ninjalooter-<version>+console.zip. A raw
-          # plus sign in the query is read as a space, so encode the asset name.
+          # A plus sign in the query is read as a space, so encode the asset name.
           ENC_NAME=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$NAME")
           BASE="${UPLOAD_URL%\{*}"
           curl -fL -X POST \

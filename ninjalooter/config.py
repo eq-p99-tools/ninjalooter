@@ -19,20 +19,6 @@ SEMVER = semver.VersionInfo(
 )
 VERSION = str(SEMVER)
 
-
-def release_build_metadata(prerelease, build):
-    """Metadata to stamp when a tag is built.
-
-    A prerelease keeps a console window. Stable tags stay windowed unless the
-    tag itself sets build metadata. Any build metadata turns the console on.
-    """
-    if build:
-        return build
-    if prerelease:
-        return "console"
-    return None
-
-
 PROJECT_DIR = pathlib.Path(__file__).parent.parent
 NEEDS_WRITE = False
 CONFIG_FILENAME = "ninjalooter.ini"
