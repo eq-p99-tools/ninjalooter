@@ -38,10 +38,13 @@ jobs:
           pip install "semver>=3.0.1"
           python - <<'PY'
           import os, re, semver
+          from ninjalooter.config import release_build_metadata
           tag = os.environ["RELEASE_TAG"].lstrip("v")
           v = semver.Version.parse(tag)
+          metadata = release_build_metadata(v.prerelease, v.build)
           pre = repr(v.prerelease) if v.prerelease else "None"
-          build = repr(v.build) if v.build else "None"
+          build = repr(metadata) if metadata else "None"
+          print(f"Console build: {bool(metadata)}")
           path = "ninjalooter/config.py"
           with open(path, "r", encoding="utf-8") as f:
               content = f.read()
@@ -140,12 +143,15 @@ jobs:
         run: |
           ZIP="${{ steps.release_zip.outputs.path }}"
           NAME="${{ steps.release_zip.outputs.name }}"
+          # A prerelease zip is named ninjalooter-<version>+console.zip. A raw
+          # plus sign in the query is read as a space, so encode the asset name.
+          ENC_NAME=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$NAME")
           BASE="${UPLOAD_URL%\{*}"
           curl -fL -X POST \
             -H "Authorization: Bearer $GITHUB_TOKEN" \
             -H "Content-Type: application/x-zip-compressed" \
             --data-binary @"$ZIP" \
-            "${BASE}?name=${NAME}"
+            "${BASE}?name=${ENC_NAME}"
 
   notify:
     runs-on: ubuntu-latest
