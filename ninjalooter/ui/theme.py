@@ -205,6 +205,13 @@ def _populate_semantic(*, dark: bool) -> None:
         semantic.changelog_fg = "#d4d4d4"
         semantic.muted = QColor(158, 158, 158)
         semantic.group_header = QColor(50, 55, 70)
+        semantic.log_level_colors = {
+            logging.DEBUG: QColor(120, 144, 156),
+            logging.INFO: QColor(236, 239, 241),
+            logging.WARNING: QColor(255, 183, 77),
+            logging.ERROR: QColor(239, 83, 80),
+            logging.CRITICAL: QColor(183, 28, 28),
+        }
     else:
         semantic.timer_safe = QColor(204, 226, 203)
         semantic.timer_warn = QColor(246, 234, 194)
@@ -215,6 +222,13 @@ def _populate_semantic(*, dark: bool) -> None:
         semantic.changelog_fg = "#202020"
         semantic.muted = QColor(97, 97, 97)
         semantic.group_header = QColor(146, 180, 230)
+        semantic.log_level_colors = {
+            logging.DEBUG: QColor(84, 110, 122),
+            logging.INFO: QColor(33, 33, 33),
+            logging.WARNING: QColor(245, 124, 0),
+            logging.ERROR: QColor(198, 40, 40),
+            logging.CRITICAL: QColor(183, 28, 28),
+        }
 
 
 def apply_app_theme(app: QApplication, *, dark_mode: bool) -> None:

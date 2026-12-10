@@ -20,6 +20,7 @@ from ninjalooter.ui import (
     bidding_frame,
     changelog_frame,
     killtimes_frame,
+    log_frame,
     menu_bar,
     population_frame,
     raid_overview_frame,
@@ -92,6 +93,9 @@ class MainWindow(QMainWindow):
 
         self.changelog_frame = changelog_frame.ChangelogFrame(self._notebook)
         self._notebook.addTab(self.changelog_frame, "Changelog")
+
+        self.log_frame = log_frame.LogFrame(self._notebook)
+        self._notebook.addTab(self.log_frame, "Logs")
 
         self._notebook.setCurrentIndex(config.TAB_SELECTION)
 
@@ -248,6 +252,7 @@ class MainWindow(QMainWindow):
                 return
 
         config.TAB_SELECTION = self._notebook.currentIndex()
+        self.log_frame.shutdown()
         utils.clear_alerts()
         if config.PARSER_THREAD:
             config.PARSER_THREAD.abort()

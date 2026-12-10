@@ -13,25 +13,11 @@ from ninjalooter import constants
 SEMVER = semver.VersionInfo(
     major=1,
     minor=18,
-    patch=4,
-    prerelease="rc2",
+    patch=5,
+    prerelease="rc1",
     build="console",
 )
 VERSION = str(SEMVER)
-
-
-def release_build_metadata(prerelease, build):
-    """Metadata to stamp when a tag is built.
-
-    A prerelease keeps a console window. Stable tags stay windowed unless the
-    tag itself sets build metadata. Any build metadata turns the console on.
-    """
-    if build:
-        return build
-    if prerelease:
-        return "console"
-    return None
-
 
 PROJECT_DIR = pathlib.Path(__file__).parent.parent
 NEEDS_WRITE = False
