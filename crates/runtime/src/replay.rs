@@ -3,6 +3,7 @@ use crate::tail;
 use anyhow::{ensure, Result};
 use raid_core::{DateTime, Engine, Mode, Raid, Scan, Settings};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -15,9 +16,17 @@ pub struct Request {
     pub start: Option<DateTime>,
     pub end: Option<DateTime>,
     pub mode: String,
+    pub source: Option<Source>,
+}
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub struct Source {
+    path: PathBuf,
+    len: u64,
+    digest: [u8; 32],
 }
 #[derive(Serialize)]
 pub struct Preview {
+    pub source: Source,
     pub first: Option<DateTime>,
     pub last: Option<DateTime>,
     pub scan: Scan,
@@ -43,10 +52,31 @@ pub fn run(
     let mut scanner = raid_core::Scanner::default();
     let window = start..=end;
     let scan = req.mode == "scan";
-    let len = file.metadata()?.len();
+    let available = file.metadata()?.len();
+    let len = if scan {
+        available
+    } else {
+        let source = req
+            .source
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("Scan this log before importing"))?;
+        ensure!(
+            source.path == req.path && source.len <= available,
+            "Log changed. Scan it again."
+        );
+        source.len
+    };
+    // Hash exactly what the parser consumed, including lines outside the selected range.
+    // EQ can keep appending after preview without moving the import boundary.
+    let mut hash = Sha256::new();
     let mut read = BufReader::new(std::io::Read::take(file, len));
     let mut engine = Engine::new(mode, settings);
     let mut preview = Preview {
+        source: Source {
+            path: req.path,
+            len,
+            digest: [0; 32],
+        },
         first: None,
         last: None,
         scan: Scan::default(),
@@ -63,6 +93,7 @@ pub fn run(
             break;
         }
         offset += n as u64;
+        hash.update(&buf);
         let percent = offset.saturating_mul(100) / len.max(1);
         if percent != previous {
             progress(percent);
@@ -92,6 +123,11 @@ pub fn run(
     ensure!(
         offset == len,
         "Log was truncated during import. Scan it again."
+    );
+    preview.source.digest = hash.finalize().into();
+    ensure!(
+        scan || req.source.as_ref() == Some(&preview.source),
+        "Log changed. Scan it again."
     );
     let raid = engine.raid;
     preview.scan = if scan {

@@ -5,7 +5,7 @@ mod picker;
 use anyhow::{ensure, Context, Result};
 use ninjalooter_runtime::{
     actions::Action,
-    config::{self, Options},
+    config::Options,
     export, releases, replay,
     session::{Alert, Session},
     storage, tail,
@@ -34,6 +34,10 @@ struct Desktop {
     replay: Arc<Mutex<Option<Arc<AtomicBool>>>>,
     clipboard: Arc<Mutex<Option<arboard::Clipboard>>>,
     updating: Arc<AtomicBool>,
+    #[cfg(windows)]
+    update_pipe: Arc<Mutex<Option<std::process::ChildStdin>>>,
+    // Always acquire before the session lock when replacing the raid on disk.
+    writer: Arc<Mutex<()>>,
 }
 impl Desktop {
     fn lock(&self) -> MutexGuard<'_, Session> {
@@ -76,6 +80,7 @@ fn view(state: State<Desktop>, changes: serde_json::Map<String, Value>) {
     let mut s = state.lock();
     if let Some(v) = s.view.as_object_mut() {
         v.extend(changes);
+        storage::sanitize_view(&mut s.view);
         s.changed();
     }
 }
@@ -101,15 +106,12 @@ async fn act(state: State<'_, Desktop>, action: Action) -> Reply<Option<String>>
     .await
 }
 fn sheet(d: &Desktop) -> Result<()> {
-    let (cfg, root) = {
+    let (mut cfg, root) = {
         let s = d.lock();
         (s.config.clone(), s.root.clone())
     };
-    let mut items = config::Config::open(&root)?.settings.items;
-    if !cfg.options["min_dkp.sheet_url"].is_empty() {
-        let updates = config::sheet(&cfg)?;
-        Arc::make_mut(&mut items).extend(updates);
-    }
+    cfg.load_rules(&root)?;
+    let items = cfg.settings.items.clone();
     let mut s = d.lock();
     if cfg
         .options
@@ -127,10 +129,11 @@ fn sheet(d: &Desktop) -> Result<()> {
 #[tauri::command]
 async fn configure(state: State<'_, Desktop>, app: AppHandle, changes: Options) -> Reply<()> {
     background(state, move |d| {
-        let refresh = changes.keys().any(|k| k.starts_with("min_dkp."));
+        let plan = d.lock().configuration();
+        let prepared = plan.prepare(changes)?;
         let top = {
             let mut s = d.lock();
-            s.configure(changes)?;
+            s.commit(prepared)?;
             s.config.enabled("always_on_top")
         };
         if let Some(w) = app.get_webview_window("main") {
@@ -139,16 +142,17 @@ async fn configure(state: State<'_, Desktop>, app: AppHandle, changes: Options) 
         if let Some(item) = app.try_state::<CheckMenuItem<tauri::Wry>>() {
             item.set_checked(top)?;
         }
-        if refresh {
-            sheet(d).context("Settings saved, could not refresh item rules")?;
-        }
         Ok(())
     })
     .await
 }
 #[tauri::command]
 async fn files(state: State<'_, Desktop>) -> Reply<Vec<tail::LogFile>> {
-    background(state, |d| tail::files(&d.lock().directory())).await
+    background(state, |d| {
+        let directory = d.lock().directory();
+        tail::files(&directory)
+    })
+    .await
 }
 #[tauri::command]
 async fn import_log(
@@ -174,6 +178,7 @@ async fn import_log(
             let _ = app.emit("progress", n);
         })?;
         if let Some(raid) = raid {
+            let _writer = d.writer.lock().expect("save writer");
             let mut s = d.lock();
             ensure!(!cancel.load(Ordering::Relaxed), "Import cancelled");
             s.merge(raid, epoch)?;
@@ -192,6 +197,7 @@ fn cancel_import(state: State<Desktop>) {
 }
 #[tauri::command]
 async fn file_action(
+    window: tauri::WebviewWindow,
     state: State<'_, Desktop>,
     kind: String,
     path: Option<PathBuf>,
@@ -206,11 +212,16 @@ async fn file_action(
             );
             picker::validate(&kind, p)?;
         }
-        let dialog = rfd::FileDialog::new();
+        let dialog = rfd::FileDialog::new().set_parent(&window);
         match kind.as_str() {
             "directory" => {
                 return Ok(path
-                    .or_else(|| dialog.set_directory(dir).pick_folder())
+                    .or_else(|| {
+                        dialog
+                            .set_title("Select Log Directory")
+                            .set_directory(dir)
+                            .pick_folder()
+                    })
                     .map(|p| p.display().to_string()))
             }
             "sound" => {
@@ -229,12 +240,16 @@ async fn file_action(
                         .add_filter("Raid save", &["json"])
                         .pick_file()
                 }) {
+                    let _writer = d.writer.lock().expect("save writer");
                     d.lock().load(&p)?;
                 } else {
                     return Ok(None);
                 }
             }
-            "clear" => d.lock().clear()?,
+            "clear" => {
+                let _writer = d.writer.lock().expect("save writer");
+                d.lock().clear()?;
+            }
             "sheet" => sheet(d)?,
             "save" | "eqdkp" | "excel" => {
                 let ext = picker::extension(&kind);
@@ -298,27 +313,63 @@ fn executable() -> Result<PathBuf> {
 }
 #[tauri::command]
 async fn install(state: State<'_, Desktop>, tag: String) -> Reply<String> {
-    background(state,move|d|{
-        ensure!(!cfg!(debug_assertions),"Updates are disabled in development builds");
-        ensure!(!d.updating.swap(true,Ordering::SeqCst),"Update already in progress or installed");
-        let result=(||{
-            let info=releases::fetch()?.update.filter(|v|v.tag==tag).context("Release changed. Refresh updates.")?;
-            let bytes=releases::download(&info)?;
-            let mut s=d.lock();
-            s.flush()?;
-            if cfg!(target_os="macos"){
-                let dmg=s.root.join(info.filename);
-                storage::atomic(&dmg,&bytes)?;
-                open::that(dmg)?;
-                return Ok("Verified disk image opened. Quit NinjaLooter and drag the new app into Applications.".to_owned())
-            }
-            ensure!(!cfg!(target_os="linux") || std::env::var_os("APPIMAGE").is_some(),"Use the AppImage for updates");
-            let backup=releases::replace(&executable()?,&bytes)?;
-            Ok(format!("Installed {tag}. Quit and reopen NinjaLooter to use it. Backup saved at {}",backup.display()))
-        })();
-        if result.is_err(){d.updating.store(false,Ordering::SeqCst);}
+    background(state, move |d| {
+        ensure!(
+            !cfg!(debug_assertions),
+            "Updates are disabled in development builds"
+        );
+        ensure!(
+            !d.updating.swap(true, Ordering::SeqCst),
+            "Update already in progress or installed"
+        );
+        let result = install_verified(d, tag);
+        if result.is_err() {
+            d.updating.store(false, Ordering::SeqCst);
+        }
         result
-    }).await
+    })
+    .await
+}
+fn install_verified(d: &Desktop, tag: String) -> Result<String> {
+    let info = releases::fetch()?
+        .update
+        .filter(|v| v.tag == tag)
+        .context("Release changed. Refresh updates.")?;
+    let bytes = releases::download(&info)?;
+    let root = {
+        let _writer = d.writer.lock().expect("save writer");
+        let mut s = d.lock();
+        s.flush()?;
+        s.root.clone()
+    };
+    if cfg!(target_os = "macos") {
+        let dmg = root.join(info.filename);
+        storage::atomic(&dmg, &bytes)?;
+        open::that(dmg)?;
+        return Ok(
+            "Verified disk image opened. Quit NinjaLooter and drag the new app into Applications."
+                .to_owned(),
+        );
+    }
+    ensure!(
+        !cfg!(target_os = "linux") || std::env::var_os("APPIMAGE").is_some(),
+        "Use the AppImage for updates"
+    );
+    let current = executable()?;
+    #[cfg(windows)]
+    {
+        let (backup, pipe) = releases::windows::defer(&current, &bytes)?;
+        *d.update_pipe.lock().expect("update pipe") = Some(pipe);
+        Ok(format!("Verified {tag}. Quit NinjaLooter to finish installing, then reopen it. Backup saved at {}",backup.display()))
+    }
+    #[cfg(not(windows))]
+    {
+        let backup = releases::stage(&current, &bytes)?.publish(&current)?;
+        Ok(format!(
+            "Installed {tag}. Quit and reopen NinjaLooter to use it. Backup saved at {}",
+            backup.display()
+        ))
+    }
 }
 fn focus(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -424,30 +475,58 @@ fn audio(alert: &Alert, path: &str, root: &std::path::Path) -> Result<Vec<u8>> {
     };
     Ok(data.to_vec())
 }
+fn monitor_step(d: &Desktop, scan: bool) -> Result<()> {
+    let plan = d.lock().begin_read(scan);
+    if let Some(plan) = plan {
+        let result = plan.run(scan);
+        d.lock().apply_read(result)?;
+    }
+    let _writer = d.writer.lock().expect("save writer");
+    let pending = d.lock().autosave();
+    if let Some((revision, save, root)) = pending {
+        save.write(&root)?;
+        d.lock().saved_revision(revision);
+    }
+    Ok(())
+}
 fn monitor(app: AppHandle, d: Desktop) {
     let root = d.lock().root.clone();
     let mut count = 0;
     let mut sink = None;
     let mut last_error = String::new();
+    let mut title_label = String::new();
     loop {
-        let (alerts, cfg) = {
-            let mut s = d.lock();
-            let error = s
-                .step(count == 0)
-                .err()
-                .map(|e| format!("{e:#}"))
-                .unwrap_or_default();
-            if last_error != error {
-                if !error.is_empty() {
-                    s.log("ERROR", &error);
-                }
-                let _ = app.emit("monitor-failure", &error);
-                last_error = error;
+        let error = monitor_step(&d, count == 0)
+            .err()
+            .map(|e| format!("{e:#}"))
+            .unwrap_or_default();
+        if last_error != error {
+            if !error.is_empty() {
+                d.lock().log("ERROR", &error);
             }
+            let _ = app.emit("monitor-failure", &error);
+            last_error = error;
+        }
+        let (alerts, cfg, title_change) = {
+            let mut s = d.lock();
             let alerts = std::mem::take(&mut s.alerts);
             let cfg = (!alerts.is_empty()).then(|| s.config.clone());
-            (alerts, cfg)
+            let label = s.monitor_label();
+            let change = (label != title_label).then(|| label.to_owned());
+            (alerts, cfg, change)
         };
+        // Updating a native window can block on the UI thread. Release the session lock first.
+        if let Some(label) = title_change {
+            if let Some(window) = app.get_webview_window("main") {
+                let title = format!(
+                    "NinjaLooter EQ Raid Manager v{} - {label}",
+                    env!("CARGO_PKG_VERSION")
+                );
+                if window.set_title(&title).is_ok() {
+                    title_label = label;
+                }
+            }
+        }
         count = (count + 1) % 5;
         if let Some(cfg) = cfg {
             for alert in alerts {
@@ -497,6 +576,19 @@ fn root() -> Result<PathBuf> {
         .to_owned())
 }
 fn main() {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == releases::windows::FINISH)
+    {
+        if let Err(e) = releases::windows::finish() {
+            rfd::MessageDialog::new()
+                .set_title("Update failed")
+                .set_description(format!("The current version was kept. {e:#}"))
+                .show();
+        }
+        return;
+    }
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
         .plugin(tauri_plugin_notification::init())
@@ -513,6 +605,9 @@ fn main() {
                 replay: Default::default(),
                 clipboard: Default::default(),
                 updating: Default::default(),
+                #[cfg(windows)]
+                update_pipe: Default::default(),
+                writer: Default::default(),
             };
             app.manage(d.clone());
             if let Err(e) = tray(&handle) {
@@ -542,7 +637,9 @@ fn main() {
                     api.prevent_close();
                     return;
                 }
-                if let Err(e) = d.lock().flush() {
+                let _writer = d.writer.lock().expect("save writer");
+                let flushed = d.lock().flush();
+                if let Err(e) = flushed {
                     api.prevent_close();
                     rfd::MessageDialog::new()
                         .set_title("Could not save raid")

@@ -39,13 +39,13 @@ impl Default for Save {
 
 impl Save {
     pub fn read(path: &Path) -> Result<Self> {
-        let value: Value = serde_json::from_slice(&fs::read(path)?)?;
-        let save = if value.get("schema").is_some() {
+        Self::decode(&fs::read(path)?, true)
+    }
+    fn decode(bytes: &[u8], legacy: bool) -> Result<Self> {
+        let value: Value = serde_json::from_slice(bytes)?;
+        let mut save = if !legacy || value.get("schema").is_some() {
             let native: Self = serde_json::from_value(value)?;
-            ensure!(
-                native.schema == 2 && native.view.is_object(),
-                "Unsupported save format"
-            );
+            ensure!(native.schema == 2, "Unsupported save format");
             native
         } else {
             migrate(&value)?
@@ -75,6 +75,8 @@ impl Save {
                 "Duplicate or empty item ID"
             );
         }
+        sanitize_view(&mut save.view);
+        save.raid.infer_observations();
         Ok(save)
     }
 
@@ -97,7 +99,7 @@ impl Save {
             if old == data {
                 return Ok(());
             }
-            if serde_json::from_slice::<Save>(&old).is_ok_and(|s| s.schema == 2) {
+            if Self::decode(&old, false).is_ok() {
                 atomic(&root.join("state-v2.previous.json"), &old)?;
             }
         }
@@ -111,6 +113,30 @@ impl Save {
         );
         atomic(&root.join(name), &serde_json::to_vec(self)?)
     }
+}
+
+pub fn sanitize_view(view: &mut Value) {
+    let Some(fields) = view.as_object_mut() else {
+        *view = json!({});
+        return;
+    };
+    let weight = |v: &Value| v.as_f64().is_some_and(|n| n > 0.0 && n <= 1_000_000.0);
+    fields.retain(|name, v| match name.as_str() {
+        "biddingSplit" | "attendanceSplit" => v
+            .as_array()
+            .is_some_and(|a| a.len() == 3 && a.iter().all(weight)),
+        "activeHeight" | "historyHeight" | "creditHeight" | "gratssHeight" => weight(v),
+        "guilds" | "expanded" => v
+            .as_object()
+            .is_some_and(|o| o.values().all(Value::is_boolean)),
+        "adjust" => v.as_object().is_some_and(|o| {
+            o.values()
+                .all(|n| n.as_i64().is_some_and(|n| (-999..=999).contains(&n)))
+        }),
+        "pinned" | "overview" | "filter" => v.is_string(),
+        "tab" => v.as_u64().is_some_and(|n| n <= 7),
+        _ => true,
+    });
 }
 
 fn id() -> String {

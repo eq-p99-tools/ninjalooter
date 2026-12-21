@@ -24,7 +24,7 @@ function useRoster(key: "pinned" | "overview") {
     view(key === "pinned" ? { pinned: id, adjust: {} } : { overview: id });
   }
   const control = (
-    <div className="line">
+    <div className="line roster">
       <RosterSelect value={tick?.id} change={change} />
       {tick && (
         <Button variant="secondary" onClick={() => change("")}>
@@ -272,7 +272,7 @@ export function Timers() {
     zones.get(zone)!.push(k);
   }
   return (
-    <div className="panel">
+    <div className="panel timer-panel">
       <div className="line">
         <input
           type="search"

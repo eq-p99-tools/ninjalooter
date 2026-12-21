@@ -28,8 +28,13 @@ to `state-v2.json` and leaves the Python save in place. Settings are shared
 when both apps use the same folder.
 
 The menu bar follows the Qt version. Use **Bidding → Alliance** to change or
-edit alliances. The **Settings…** button in the footer opens additional
-settings, including the theme list, item rules, messages and alert sounds.
+edit alliances. Use **Options → Theme** to switch immediately. In the footer, **Settings… → Options** lets you preview
+themes. The other advanced pages cover auction timing, item rules, messages
+and alert sounds. **Tools…** includes saving a copy and refreshing item rules.
+
+**File → Configure Log Directory** starts watching the new folder immediately.
+Native file dialogs are on by default. Turn off **Options → Use Native File
+Dialogs** to use NinjaLooter’s themed picker.
 
 See [the port notes](docs/rust-port.md) for behavior changes, tests and packaging.
 

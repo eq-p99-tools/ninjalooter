@@ -236,34 +236,23 @@ impl Engine {
         })
     }
 
-    fn recover(&mut self, item: &str, time: DateTime, kind: AuctionKind) -> Option<&mut Auction> {
-        let index = self
+    fn replayed_drop(&mut self, item: &str, time: DateTime) -> Drop {
+        if let Some(index) = self
             .raid
             .pending
             .iter()
-            .rposition(|d| d.name.eq_ignore_ascii_case(item));
-        let synthetic = index.is_none();
-        let index = index.unwrap_or_else(|| {
-            self.raid.pending.push(Drop {
+            .rposition(|d| d.name.eq_ignore_ascii_case(item))
+        {
+            self.raid.pending.remove(index)
+        } else {
+            Drop {
                 id: crate::id(),
                 minimum: None,
                 name: item.into(),
                 reporter: "(replay)".into(),
                 time,
-            });
-            self.raid.pending.len() - 1
-        });
-        if self
-            .raid
-            .start(index, kind, time, self.settings.alliance.clone())
-            .is_none()
-        {
-            if synthetic {
-                self.raid.pending.pop();
             }
-            return None;
         }
-        self.raid.active.last_mut()
     }
 
     /// Full replay recognizes the operator's announcements, even in a partial log.
@@ -280,24 +269,40 @@ impl Engine {
             else {
                 return false;
             };
-            if self.raid.active_index(item).is_none() {
-                let kind = if let Some(target) = m.get(5) {
-                    let Ok(target) = target.as_str().parse() else {
-                        return false;
-                    };
-                    AuctionKind::Random { target }
-                } else {
-                    AuctionKind::Dkp {
-                        minimum: self.settings.minimum_dkp,
-                    }
+            let active = self.raid.active_index(item);
+            let kind = if let Some(target) = m.get(5) {
+                let Ok(target) = target.as_str().parse::<u32>() else {
+                    return false;
                 };
-                if self.recover(item, time, kind).is_none() {
+                if target == 0 || amount > target {
                     return false;
                 }
-            }
-            let Some(auction) = self.raid.complete(item, time) else {
-                return false;
+                AuctionKind::Random { target }
+            } else {
+                match active.map(|i| self.raid.active[i].kind) {
+                    Some(kind @ AuctionKind::Dkp { .. }) => kind,
+                    _ => AuctionKind::Dkp {
+                        minimum: self.settings.minimum_dkp,
+                    },
+                }
             };
+            // The award is authoritative even if an undo produced no chat line.
+            // An award-only import must not reserve a live roll target.
+            if active.is_none() {
+                let drop = self.replayed_drop(item, time);
+                self.raid.history.push(Auction {
+                    item: drop,
+                    kind,
+                    alliance: self.settings.alliance.clone(),
+                    start: time,
+                    end: Some(time),
+                    entries: vec![],
+                });
+            } else {
+                self.raid.complete(item, time);
+            }
+            let auction = self.raid.history.last_mut().expect("just closed auction");
+            auction.kind = kind;
             // An operator may have disqualified the high bidder or corrected a price.
             auction.entries.clear();
             if &m[1] != "ROT" && (amount > 0 || matches!(auction.kind, AuctionKind::Random { .. }))
@@ -339,12 +344,33 @@ impl Engine {
                 self.raid.complete(&a.item.name.clone(), cutoff);
             }
         }
-        if self.raid.active_index(&item).is_some() {
+        if let AuctionKind::Random { target } = kind {
+            if target == 0
+                || self
+                    .raid
+                    .active
+                    .iter()
+                    .any(|a| a.kind == kind && !a.item.name.eq_ignore_ascii_case(&item))
+            {
+                return false;
+            }
+        }
+        if let Some(i) = self.raid.active_index(&item) {
+            let a = &mut self.raid.active[i];
+            // A reminder refreshes the same auction. A different opening replaces it.
+            if a.kind != kind && !(standing.is_some() && matches!(a.kind, AuctionKind::Dkp { .. }))
+            {
+                a.kind = kind;
+                a.start = time;
+                a.entries.clear();
+                a.entries.extend(standing);
+            }
             return true;
         }
         if let Some((player, amount)) = &standing {
             if let Some(index) = self.raid.history.iter().position(|a| {
-                a.item.name.eq_ignore_ascii_case(&item)
+                matches!(a.kind, AuctionKind::Dkp { .. })
+                    && a.item.name.eq_ignore_ascii_case(&item)
                     && a.highest() == [(player.as_str(), *amount)]
             }) {
                 let mut reopened = self.raid.history.remove(index);
@@ -353,9 +379,15 @@ impl Engine {
                 return true;
             }
         }
-        if let Some(a) = self.recover(&item, time, kind) {
-            a.entries.extend(standing);
-        }
+        let item = self.replayed_drop(&item, time);
+        self.raid.active.push(Auction {
+            item,
+            kind,
+            alliance: self.settings.alliance.clone(),
+            start: time,
+            end: None,
+            entries: standing.into_iter().collect(),
+        });
         true
     }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { resolveTheme, themeUsesDarkPalette } from "./app/theme";
+import { THEME_OPTIONS } from "./app/theme";
 import { ThemeModeSchema } from "./ipc/schemas";
 import { useRaid, yes } from "./raid";
 
@@ -67,9 +67,7 @@ export function MenuBar({
     }));
   };
   const common = ["say", "ooc", "auc", "shout", "gu"];
-  const dark = themeUsesDarkPalette(
-    resolveTheme(ThemeModeSchema.catch("system").parse(options["theme.mode"])),
-  );
+  const theme = ThemeModeSchema.catch("system").parse(options["theme.mode"]);
   const menus: Entry[][] = [
     [
       {
@@ -117,9 +115,14 @@ export function MenuBar({
       toggle("Auto-Switch &Characters", "auto_swap_logfile"),
       toggle("Confirm Exit", "confirm_exit"),
       {
-        label: "&Dark Mode",
-        checked: dark,
-        run: () => config({ "theme.mode": dark ? "light" : "dark" }),
+        label: "&Theme",
+        children: THEME_OPTIONS.map(({ label, value }) => ({
+          label,
+          literal: true,
+          radio: true,
+          checked: theme === value,
+          run: () => config({ "theme.mode": value }),
+        })),
       },
       toggle("Use &Native File Dialogs", "theme.native_file_dialogs"),
       toggle("Export in &Eastern Time", "export_time_in_eastern"),

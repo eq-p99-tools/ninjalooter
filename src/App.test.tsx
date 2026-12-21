@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   render,
   screen,
@@ -57,7 +57,7 @@ function fixture(): Snapshot {
   };
   return {
     revision: 1,
-    version: "2.0.0-rc.2",
+    version: "2.0.0-rc.3",
     time,
     log: null,
     error: null,
@@ -103,6 +103,34 @@ function mount(data: Snapshot) {
           update: null,
         };
       if (cmd === "get_recent_logs") return { lines: [], file_path: null };
+      if (cmd === "files")
+        return [
+          {
+            path: "/raid/log.txt",
+            character: "Bill",
+            server: "Green",
+            modified: 0,
+          },
+        ];
+      if (cmd === "import_log") {
+        calls.push(args);
+        return {
+          source: {
+            path: "/raid/log.txt",
+            len: 100,
+            digest: Array(32).fill(17),
+          },
+          first: "2020-08-16T22:51:00",
+          last: "2020-08-16T22:52:00",
+          lines: 7,
+          scan: {
+            total_whos: 1,
+            raidtick_whos: 1,
+            creditt_count: 0,
+            gratss_count: 0,
+          },
+        };
+      }
       if (cmd === "browse_directory")
         return {
           folder: "/raid",
@@ -283,7 +311,7 @@ const menuLabels = (name: string) =>
     screen.getByRole("menu", { name }).children,
     (el) => el.querySelector("button")?.getAttribute("aria-label") ?? "-",
   );
-it("matches Qt menu order, separators, actions and keyboard shortcuts", async () => {
+it("keeps Qt menu order and shortcuts with Theme in the Dark Mode slot", async () => {
   const data = fixture();
   data.options["theme.native_file_dialogs"] = "true";
   const calls = mount(data);
@@ -319,7 +347,7 @@ it("matches Qt menu order, separators, actions and keyboard shortcuts", async ()
     "Always On Top",
     "Auto-Switch Characters",
     "Confirm Exit",
-    "Dark Mode",
+    "Theme",
     "Use Native File Dialogs",
     "Export in Eastern Time",
   ]);
@@ -333,6 +361,44 @@ it("matches Qt menu order, separators, actions and keyboard shortcuts", async ()
     screen.getByRole("menuitemcheckbox", { name: "Text Alerts" }),
   );
   await waitFor(() => expect(data.options["alerts.text_enabled"]).toBe("true"));
+});
+it("selects a named theme from Options and keeps System Default distinct", async () => {
+  const data = fixture();
+  data.options["theme.mode"] = "system";
+  mount(data);
+  await screen.findByRole("menubar");
+  fireEvent.click(menuItem("Options"));
+  fireEvent.keyDown(menuItem("Theme"), { key: "ArrowRight" });
+  expect(menuLabels("Theme")).toEqual([
+    "System Default",
+    "Qeynos Harbor",
+    "Nektulos Forest",
+    "Gnomish Terminal",
+    "Iceclad Ocean",
+    "Kelethin Treetops",
+    "Lavastorm Mountains",
+    "Paineel Undercity",
+    "Erudin Library",
+  ]);
+  expect(screen.getByRole("menuitemradio", { checked: true })).toBe(
+    document.activeElement,
+  );
+  fireEvent.click(
+    screen.getByRole("menuitemradio", { name: "Kelethin Treetops" }),
+  );
+  await waitFor(() =>
+    expect(document.documentElement.dataset.theme).toBe("kelethin"),
+  );
+  expect(data.options["theme.mode"]).toBe("kelethin");
+  fireEvent.click(menuItem("Options"));
+  fireEvent.mouseEnter(menuItem("Theme"));
+  expect(
+    screen.getByRole("menuitemradio", { checked: true }).textContent,
+  ).toContain("Kelethin Treetops");
+  fireEvent.click(
+    screen.getByRole("menuitemradio", { name: "System Default" }),
+  );
+  await waitFor(() => expect(data.options["theme.mode"]).toBe("system"));
 });
 it("navigates Qt Bidding submenus, updates channels and restores the checked alliance", async () => {
   const data = fixture();
@@ -387,20 +453,29 @@ it("navigates Qt Bidding submenus, updates channels and restores the checked all
   fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "auc" }));
   await waitFor(() => expect(data.options.drop_channels).toBe("say,ooc,auc"));
 });
-it("loads a selected raid through the themed picker when native dialogs are off", async () => {
-  const data = fixture();
-  data.options["theme.native_file_dialogs"] = "false";
-  const calls = mount(data);
-  const proto = HTMLDialogElement.prototype;
-  const original = proto.showModal;
-  const close = proto.close;
-  proto.showModal = function () {
-    this.open = true;
-  };
-  proto.close = function () {
-    this.open = false;
-  };
-  try {
+describe("desktop dialogs", () => {
+  beforeEach(() => {
+    const proto = HTMLDialogElement.prototype;
+    const original = proto.showModal;
+    const close = proto.close;
+    proto.showModal = function () {
+      this.open = true;
+    };
+    proto.close = function () {
+      this.open = false;
+    };
+
+    return () => {
+      cleanup();
+      proto.showModal = original;
+      proto.close = close;
+    };
+  });
+  it("loads a selected raid through the themed picker when native dialogs are off", async () => {
+    const data = fixture();
+    data.options["theme.native_file_dialogs"] = "false";
+    const calls = mount(data);
+
     await screen.findByRole("menubar");
     fireEvent.keyDown(window, { key: "l", ctrlKey: true });
     fireEvent.click(await screen.findByText("state.json"));
@@ -408,9 +483,88 @@ it("loads a selected raid through the themed picker when native dialogs are off"
     await waitFor(() =>
       expect(calls).toEqual([{ kind: "load", path: "/raid/state.json" }]),
     );
-  } finally {
-    cleanup();
-    proto.showModal = original;
-    proto.close = close;
-  }
+  });
+
+  it("uses the next picker immediately after switching in Options", async () => {
+    const data = fixture();
+    data.options["theme.native_file_dialogs"] = "false";
+    const calls = mount(data);
+    await screen.findByRole("menubar");
+    const choose = () => {
+      fireEvent.click(menuItem("File"));
+      fireEvent.click(menuItem("Configure Log Directory"));
+    };
+    choose();
+    await screen.findByText("Select Log Directory");
+    fireEvent.click(button("Cancel"));
+    fireEvent.click(menuItem("Options"));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "Use Native File Dialogs" }),
+    );
+    await waitFor(() =>
+      expect(data.options["theme.native_file_dialogs"]).toBe("true"),
+    );
+    choose();
+    await waitFor(() =>
+      expect(calls).toEqual([{ kind: "directory", path: undefined }]),
+    );
+    expect(screen.queryByText("Select Log Directory")).toBeNull();
+  });
+
+  it("passes the exact scanned prefix back on import", async () => {
+    const calls = mount(fixture());
+    await screen.findByRole("menubar");
+    fireEvent.click(menuItem("File"));
+    fireEvent.click(menuItem("Replay Attendance Log"));
+    await screen.findByText("/raid/log.txt");
+    fireEvent.click(button("Scan log"));
+    await screen.findByText(/7 lines/);
+    fireEvent.click(button("Import"));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1]).toMatchObject({
+      request: {
+        mode: "attendance",
+        path: "/raid/log.txt",
+        source: { path: "/raid/log.txt", len: 100, digest: Array(32).fill(17) },
+      },
+    });
+  });
+  it("previews each theme, restores on cancel and saves across settings pages", async () => {
+    const data = fixture();
+    data.options["theme.mode"] = "dark";
+    mount(data);
+    await screen.findByRole("menubar");
+    fireEvent.click(button("Settings…"));
+    const theme = screen.getByLabelText("Theme") as HTMLSelectElement;
+    expect(theme.options).toHaveLength(9);
+    expect(screen.queryByLabelText("Back up on clear")).toBeNull();
+    for (const name of [
+      "light",
+      "dark",
+      "gnomish",
+      "iceclad",
+      "kelethin",
+      "lavastorm",
+      "paineel",
+      "erudin",
+    ]) {
+      fireEvent.change(theme, { target: { value: name } });
+      expect(document.documentElement.dataset.theme).toBe(name);
+    }
+    fireEvent.click(button("Cancel"));
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    fireEvent.click(button("Settings…"));
+    fireEvent.change(screen.getByLabelText("Theme"), {
+      target: { value: "iceclad" },
+    });
+    fireEvent.click(button("Raid data"));
+    expect(screen.queryByLabelText("Always on top")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Back up on clear"));
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.documentElement.dataset.theme).toBe("iceclad");
+    expect(data.options.backup_on_clear).toBe("true");
+    expect(data.options["theme.mode"]).toBe("iceclad");
+    expect(data.options.alliances).toBeUndefined();
+  });
 });

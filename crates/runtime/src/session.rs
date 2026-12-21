@@ -4,7 +4,7 @@ use crate::{
     log_store::{LogLine, LogStore},
     now,
     storage::Save,
-    tail::Tail,
+    tail::{Batch, Tail},
 };
 use anyhow::{ensure, Result};
 use raid_core::{AuctionKind, DateTime, Engine, Mode, Raid};
@@ -16,6 +16,66 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
+
+// The desktop captures these under the session lock and runs filesystem
+// and network work on the captured state after releasing the lock.
+pub struct LogRead {
+    epoch: u64,
+    tail: Tail,
+    dir: PathBuf,
+    auto: bool,
+}
+pub struct LogResult {
+    read: LogRead,
+    batch: Result<Batch>,
+}
+impl LogRead {
+    pub fn run(mut self, scan: bool) -> LogResult {
+        let batch = self.tail.poll(&self.dir, self.auto, scan);
+        LogResult { read: self, batch }
+    }
+}
+
+pub struct Configuration {
+    root: PathBuf,
+    base: Config,
+    epoch: u64,
+    paused: bool,
+}
+pub struct Prepared {
+    base: Config,
+    next: Config,
+    first: Option<LogResult>,
+    epoch: u64,
+}
+impl Configuration {
+    pub fn prepare(self, changes: Options) -> Result<Prepared> {
+        let next = self.base.prepare(&self.root, changes)?;
+        let first = if self.base.options["logdir"] != next.options["logdir"] && !self.paused {
+            Some(
+                LogRead {
+                    epoch: self.epoch + 1,
+                    tail: Tail::default(),
+                    dir: directory(&self.root, &next),
+                    auto: next.enabled("auto_swap_logfile"),
+                }
+                .run(true),
+            )
+        } else {
+            None
+        };
+        Ok(Prepared {
+            base: self.base,
+            next,
+            first,
+            epoch: self.epoch,
+        })
+    }
+}
+fn directory(root: &Path, config: &Config) -> PathBuf {
+    let path = &config.options["logdir"];
+    root.join(if path.trim().is_empty() { "Logs" } else { path })
+}
 
 pub struct Session {
     pub root: PathBuf,
@@ -100,11 +160,7 @@ impl Session {
     }
 
     pub fn directory(&self) -> PathBuf {
-        let path = &self.config.options["logdir"];
-        if path.trim().is_empty() {
-            return self.root.join("Logs");
-        }
-        self.root.join(path)
+        directory(&self.root, &self.config)
     }
     pub fn saved(&self) -> Save {
         Save {
@@ -116,6 +172,18 @@ impl Session {
     pub fn changed(&mut self) {
         self.revision += 1;
         self.dirty.get_or_insert_with(Instant::now);
+    }
+    pub fn autosave(&self) -> Option<(u64, Save, PathBuf)> {
+        (self.load_error.is_none()
+            && self
+                .dirty
+                .is_some_and(|t| t.elapsed() >= Duration::from_secs(1)))
+        .then(|| (self.revision, self.saved(), self.root.clone()))
+    }
+    pub fn saved_revision(&mut self, revision: u64) {
+        if self.revision == revision {
+            self.dirty = None;
+        }
     }
     pub fn flush(&mut self) -> Result<()> {
         if self.dirty.is_some() && self.load_error.is_none() {
@@ -133,6 +201,12 @@ impl Session {
     pub fn clear(&mut self) -> Result<()> {
         let mut save = Save {
             view: self.view.clone(),
+            raid: Raid {
+                players: self.engine.raid.players.clone(),
+                observations: self.engine.raid.observations.clone(),
+                kills: self.engine.raid.kills.clone(),
+                ..Default::default()
+            },
             ..Default::default()
         };
         if let Some(view) = save.view.as_object_mut() {
@@ -171,9 +245,40 @@ impl Session {
         Ok(())
     }
     pub fn configure(&mut self, changes: Options) -> Result<()> {
-        let cfg = self.config.change(&self.root, changes)?;
-        if cfg.options["logdir"] != self.config.options["logdir"] {
+        self.commit(self.configuration().prepare(changes)?)
+    }
+    pub fn configuration(&self) -> Configuration {
+        Configuration {
+            root: self.root.clone(),
+            base: self.config.clone(),
+            epoch: self.import_epoch,
+            paused: self.load_error.is_some(),
+        }
+    }
+    pub fn commit(&mut self, prepared: Prepared) -> Result<()> {
+        let Prepared {
+            base,
+            mut next,
+            first,
+            epoch,
+        } = prepared;
+        ensure!(
+            self.config.options == base.options && self.import_epoch == epoch,
+            "Settings or raid changed. Please retry."
+        );
+        // The current operator or a background sheet refresh can change while preparing.
+        next.settings
+            .operator
+            .clone_from(&self.config.settings.operator);
+        if std::sync::Arc::ptr_eq(&base.settings.items, &next.settings.items) {
+            next.settings.items = self.config.settings.items.clone();
+        }
+        let mut cfg = self.config.commit(&self.root, next)?;
+        let switched = cfg.options["logdir"] != self.config.options["logdir"];
+        if switched {
             self.tail = Tail::default();
+            cfg.settings.operator.clear();
+            self.last_error.clear();
             self.engine.reset_stream();
             self.import_epoch += 1;
         }
@@ -181,6 +286,10 @@ impl Session {
         self.config = cfg;
         self.purge(now());
         self.revision += 1;
+        // Establish the new log offset before acknowledging the directory change.
+        if let Some(first) = first {
+            self.apply_read(first)?;
+        }
         Ok(())
     }
 
@@ -264,9 +373,8 @@ impl Session {
         let mut merged = self.saved();
         merged.backup(&self.root)?;
         let r = &mut merged.raid;
-        for (name, p) in imported.players {
-            r.players.entry(name).or_insert(p);
-        }
+        imported.infer_observations();
+        r.merge_players(imported.players, imported.observations);
         if imported
             .ticks
             .last()
@@ -290,6 +398,7 @@ impl Session {
         r.history.sort_by_key(|a| a.end);
         merged.write(&self.root)?;
         self.engine.raid = merged.raid;
+        self.view = merged.view;
         self.import_epoch += 1;
         self.revision += 1;
         self.dirty = None;
@@ -308,28 +417,53 @@ impl Session {
             self.changed();
         }
     }
-    pub fn step(&mut self, scan: bool) -> Result<()> {
-        if self.load_error.is_some() {
-            return Ok(());
+    /// The Qt title showed the character selected by the reader, not a saved roster.
+    pub fn monitor_label(&self) -> &str {
+        match self.tail.current.as_ref() {
+            Some(_) if !self.last_error.is_empty() => "RESTARTING...",
+            Some(log) => &log.character,
+            None => "None",
         }
-        let time = now();
-        let save_result = if self
-            .dirty
-            .is_some_and(|t| t.elapsed() >= Duration::from_secs(1))
-        {
-            self.flush()
-        } else {
-            Ok(())
-        };
+    }
+
+    pub fn step(&mut self, scan: bool) -> Result<()> {
+        if let Some((revision, save, root)) = self.autosave() {
+            save.write(&root)?;
+            self.saved_revision(revision);
+        }
+        if let Some(read) = self.begin_read(scan) {
+            self.apply_read(read.run(scan))?;
+        }
+        Ok(())
+    }
+
+    pub fn begin_read(&mut self, scan: bool) -> Option<LogRead> {
+        if self.load_error.is_some() {
+            return None;
+        }
         if scan {
+            let time = now();
             self.check_alerts(time);
             self.purge(time);
         }
-        let result = self.tail.poll(
-            &self.directory(),
-            self.config.enabled("auto_swap_logfile"),
-            scan,
-        );
+        Some(LogRead {
+            epoch: self.import_epoch,
+            tail: self.tail.clone(),
+            dir: self.directory(),
+            auto: self.config.enabled("auto_swap_logfile"),
+        })
+    }
+
+    pub fn apply_read(&mut self, completed: LogResult) -> Result<()> {
+        let LogResult {
+            read,
+            batch: result,
+        } = completed;
+        if read.epoch != self.import_epoch || read.auto != self.config.enabled("auto_swap_logfile")
+        {
+            return Ok(());
+        }
+        self.tail = read.tail;
         let msg = match &result {
             Err(e) => format!("{e:#}"),
             Ok(_) if self.tail.current.is_none() => {
@@ -345,7 +479,7 @@ impl Session {
             self.revision += 1;
         }
         let Ok(batch) = result else {
-            return save_result;
+            return Ok(());
         };
         if batch.switched {
             self.engine.reset_stream();
@@ -363,9 +497,9 @@ impl Session {
             self.revision += 1;
         }
         if !batch.lines.is_empty() {
-            self.process(&batch.lines, time)?;
+            self.process(&batch.lines, now())?;
         }
-        save_result
+        Ok(())
     }
     pub fn process(&mut self, lines: &[String], time: DateTime) -> Result<()> {
         let counts = |r: &Raid| {

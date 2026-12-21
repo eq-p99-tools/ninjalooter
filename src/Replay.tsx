@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { Button } from "./components";
 import { Modal, useRaid, type LogFile } from "./raid";
 type Preview = {
+  source: { path: string; len: number; digest: number[] };
   first: string | null;
   last: string | null;
   lines: number;
@@ -50,6 +51,7 @@ export function Replay({ close }: { close: () => void }) {
           start: time(start),
           end: time(end),
           mode: scan ? "scan" : mode,
+          source: scan ? null : preview?.source,
         },
       });
       if (scan) {

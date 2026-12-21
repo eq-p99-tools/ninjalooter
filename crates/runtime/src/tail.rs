@@ -79,11 +79,17 @@ pub fn files(root: &Path) -> Result<Vec<LogFile>> {
     result.sort_by(|a, b| b.mtime.cmp(&a.mtime).then(a.path.cmp(&b.path)));
     Ok(result)
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Tail {
     pub current: Option<LogFile>,
-    known: HashMap<PathBuf, (Option<SystemTime>, u64)>,
+    known: HashMap<PathBuf, Cursor>,
     initialized: bool,
+    rescan: bool,
+}
+
+#[derive(Clone, Default)]
+struct Cursor {
+    created: Option<SystemTime>,
     offset: u64,
     anchor: Vec<u8>,
     partial: Vec<u8>,
@@ -99,7 +105,7 @@ impl Tail {
     pub fn poll(&mut self, root: &Path, auto: bool, scan: bool) -> Result<Batch> {
         let mut batch = Batch::default();
         let current = self.current.as_ref().and_then(|f| describe(f.path.clone()));
-        let file = if scan || current.is_none() {
+        let file = if scan || self.rescan || current.is_none() {
             let logs = files(root)?;
             let Some(newest) = logs.first() else {
                 batch.switched = self.current.take().is_some();
@@ -107,39 +113,59 @@ impl Tail {
                 self.known.clear();
                 return Ok(batch);
             };
-            let file = match current {
-                Some(c) if !auto || c.mtime >= newest.mtime => c,
-                _ => newest.clone(),
-            };
-            for f in &logs {
-                if f.path != file.path {
-                    self.known.insert(f.path.clone(), (f.created, f.length));
+            // Only the initial scan establishes the EOF baseline. A later
+            // observation of another log is not evidence that we consumed it.
+            if !self.initialized {
+                for f in &logs {
+                    self.known.insert(
+                        f.path.clone(),
+                        Cursor {
+                            created: f.created,
+                            offset: f.length,
+                            ..Default::default()
+                        },
+                    );
                 }
             }
-            file
+            self.rescan = false;
+            match current {
+                Some(c) if !auto || c.mtime >= newest.mtime => c,
+                Some(c)
+                    if self.known.get(&c.path).is_some_and(|cursor| {
+                        cursor.created == c.created && cursor.offset < c.length
+                    }) =>
+                {
+                    // Deliver the outgoing batch under its original character.
+                    // Retry the switch on the next poll, even between scans.
+                    self.rescan = true;
+                    c
+                }
+                _ => newest.clone(),
+            }
         } else {
             current.context("No active file")?
         };
-        let mut input = File::open(&file.path)?;
-        let same = self
+        batch.switched = self
             .current
             .as_ref()
-            .is_some_and(|old| old.path == file.path && old.created == file.created);
-        if !same {
-            batch.switched = true;
-            self.offset = if !self.initialized {
-                file.length
-            } else {
-                self.known
-                    .get(&file.path)
-                    .filter(|(created, len)| *created == file.created && *len <= file.length)
-                    .map(|v| v.1)
-                    .unwrap_or_default()
+            .is_none_or(|old| old.path != file.path || old.created != file.created);
+        let cursor = self.known.entry(file.path.clone()).or_default();
+        if cursor.created != file.created {
+            *cursor = Cursor {
+                created: file.created,
+                ..Default::default()
             };
-            self.anchor.clear();
-            self.partial.clear();
         }
+        cursor.read(&file, &mut batch)?;
         self.initialized = true;
+        self.current = Some(file);
+        Ok(batch)
+    }
+}
+
+impl Cursor {
+    fn read(&mut self, file: &LogFile, batch: &mut Batch) -> Result<()> {
+        let mut input = File::open(&file.path)?;
         if file.length < self.offset
             || (!self.anchor.is_empty() && read_anchor(&mut input, self.offset)? != self.anchor)
         {
@@ -149,16 +175,17 @@ impl Tail {
         }
         input.seek(SeekFrom::Start(self.offset))?;
         let mut bytes = Vec::new();
-        input.by_ref().take(1024 * 1024).read_to_end(&mut bytes)?;
+        input
+            .by_ref()
+            .take((file.length - self.offset).min(1024 * 1024))
+            .read_to_end(&mut bytes)?;
         let offset = self.offset + bytes.len() as u64;
         self.anchor = read_anchor(&mut input, offset)?;
         self.offset = offset;
-        self.known.insert(file.path.clone(), (file.created, offset));
-        self.current = Some(file);
         self.partial.extend(bytes);
         let mut start = 0;
-        for (i, ch) in self.partial.iter().enumerate() {
-            if *ch == b'\n' {
+        for (i, &ch) in self.partial.iter().enumerate() {
+            if ch == b'\n' {
                 batch.lines.push(
                     String::from_utf8_lossy(&self.partial[start..i])
                         .trim_end_matches('\r')
@@ -172,7 +199,7 @@ impl Tail {
             self.partial.clear();
             anyhow::bail!("Discarded oversized incomplete EQ log line")
         }
-        Ok(batch)
+        Ok(())
     }
 }
 

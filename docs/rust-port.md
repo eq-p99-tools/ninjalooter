@@ -62,13 +62,33 @@ Compare the two apps in dark mode at 960 × 800 using separate copies of the sam
 - Time of Death Tracking keeps Plane of Sky and its numbered islands first. The filter also searches zones.
 - Changelog includes app-specific tips and an update check. Both apps have Logs after Changelog. The shared proxy panel also shows the log path.
 
+### Table capacity
+
+Run `node scripts/check-rows.mjs` from the repository root after installing the UI dependencies. It uses Edge on Windows and Chromium elsewhere. Set `CHROMIUM` to override the executable. The test renders the raid tabs with synthetic data, default dividers and a separate browser profile. It counts complete rows below the sticky headers, including zone and island rows in Time of Death Tracking. It checks 720 × 634, 960 × 720, 960 × 800, 1024 × 768, 1280 × 900 and 1280 × 1024.
+
+The Qt reference uses the table viewport height divided by the row height, rounded down. At 960 × 800 on Windows the Qt rows were 22 px and the timer tree rows were 16 px.
+
+| Table | Qt | RC2 | Updated |
+| --- | ---: | ---: | ---: |
+| Pending / Active / History | 8 / 8 / 7 | 7 / 7 / 7 | 9 / 9 / 9 |
+| Ticks / Creditt / Gratss | 17 / 5 / 4 | 14 / 3 / 3 | 17 / 5 / 5 |
+| Players / Alliance preview | 29 / 6 | 25 / 5 | 32 / 6 |
+| Time of Death Tracking | 42 | 26 | 43 |
+| Raid Overview per class | 6 | 5 | 6 |
+
 ## Desktop checks
+
+Use `cargo test --workspace --locked` for the replay, recovery, log switching and update regressions. The Windows process test launches copies of its own test binary in temporary directories. It checks both a successful installation and rejection of changed staged bytes. No installed copy is replaced.
+
+The monitor captures its read position and directory before doing filesystem work. It discards results from a previous raid or directory. Per-file offsets advance only on reads. Autosaves take a snapshot under the session lock and write it after releasing the lock. A separate writer lock serializes autosaves with raid replacement, replay commits and shutdown. Acquire the writer lock first whenever both locks are required.
+
+Replay verifies the scanned byte prefix during import. Timestamped class and guild observations let imports fill missing player data without overwriting a newer live observation. For older saves NinjaLooter infers observation times from stored ticks where possible.
 
 Run `pnpm tauri dev` with `NINJALOOTER_HOME` pointing to a writable test directory. The native app reads `state-v2.json` first and falls back to `state.json` only if the native save is absent. On a load error it pauses monitoring. Use **File → Load State** to select `state-v2.previous.json` or another valid snapshot. Loading or clearing a corrupt native file preserves the unreadable bytes in a separate file.
 
 The [runtime tests](../crates/runtime/tests/portable.rs) cover file changes, timer thresholds, legacy formats, imports, edits, saved filters and workbook contents. The [Python-generated save](../ninjalooter/tests/fixtures/python_state.json) uses fixed IDs for comparison. The [React tests](../src/App.test.tsx) cover table sorting, zero winners, population and overview behavior, tab migration, kill timer expansion, Logs and Changelog.
 
-For a manual check, select a directory containing a copy of the fixture lines in `eqlog_Test_P1999Green.txt`. Disable expiry for historical kills by setting the timer lifetime to zero in Settings → Options. Use File → Replay Attendance Log, scan and select Full raid. Check Bill's award at 15 DKP. For live monitoring, start with an empty file and append lines after the character appears in the footer. A live auction starts when the operator clicks DKP Bid or Roll. Start, reminder and completion copy text for the operator to paste into EQ. Replay recognizes the standard announcement formats. Custom templates can change how an old log is interpreted.
+For a manual check, select a directory containing a copy of the fixture lines in `eqlog_Test_P1999Green.txt`. Disable expiry for historical kills by setting the timer lifetime to zero in Settings → Raid data. Use File → Replay Attendance Log, scan and select Full raid. Check Bill's award at 15 DKP. For live monitoring, start with an empty file and append lines after the character appears in the footer. A live auction starts when the operator clicks DKP Bid or Roll. Start, reminder and completion copy text for the operator to paste into EQ. Replay recognizes the standard announcement formats. Custom templates can change how an old log is interpreted.
 
 | Workflow | What to verify before switching |
 | --- | --- |
@@ -92,9 +112,13 @@ For a manual check, select a directory containing a copy of the fixture lines in
 
 ### Menus
 
-Check the four top-level menus, all three Bidding submenus and the tray against `ninjalooter/ui/menu_bar.py` and `ninjalooter/ui/window.py`. Keep the labels, order, shortcuts, separators and disabled states. **Options → Use Native File Dialogs** selects the system file chooser. The themed picker is the default. File actions specific to the Rust port, such as **Save a copy…**, live under **Settings…** in the footer. Ctrl+S still saves a copy.
+Check the four top-level menus, all three Bidding submenus and the tray against `ninjalooter/ui/menu_bar.py` and `ninjalooter/ui/window.py`. Keep the labels, order, shortcuts, separators and disabled states except for **Options → Theme**, which replaces Dark Mode. **Options → Use Native File Dialogs** selects the system file chooser. It defaults to on unless the INI explicitly disables it. Toggle the option and open **File → Configure Log Directory** again to verify the change. Switching directories must update the character and start reading new lines without restarting or replaying historical lines.
+
+**Settings…** separates advanced options from settings available in the menus. Preview a theme in **Options**, then cancel to restore the saved theme. **Tools…** contains **Save a copy…**, **Refresh item rules**, **Check for updates** and **Hide to tray**. Ctrl+S still saves a copy.
 
 ## Release contract
+
+[Rust and UI checks](../.github/workflows/checks.yml) runs on pull requests and pushes to the development branch with read-only repository access. It tests on Windows, Linux and macOS and compares Windows table capacity with Qt. It has no signing or draft jobs.
 
 Keep one cumulative changelog per release in `docs/releases/X.Y.Z.md`. Start with the changes since the last stable release. For each RC, add user-facing changes and correct obsolete details in that same file. Keep both headings and the full set of notes so any candidate can stand alone. After the shared draft job, the caller reads this file from the validated commit and appends that candidate's source and build links. Changes to draft text on GitHub should be copied back to this file before the next tag.
 

@@ -124,6 +124,8 @@ pub struct Raid {
     pub next_roll: usize,
     pub ticks: Vec<Attendance>,
     pub players: Roster,
+    #[serde(default)]
+    pub observations: BTreeMap<String, Observed>,
     pub zone: Option<String>,
     pub creditt: Vec<Message>,
     pub gratss: Vec<Message>,
@@ -132,6 +134,70 @@ pub struct Raid {
     pub ignored: Vec<Drop>,
     pub active: Vec<Auction>,
     pub history: Vec<Auction>,
+}
+
+// Anonymous /who lines can reveal a guild without revealing class or level.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Observed {
+    details: Option<DateTime>,
+    guild: Option<DateTime>,
+}
+
+impl Observed {
+    fn from_player(p: &Player, time: DateTime) -> Self {
+        let visible = !matches!(p.class.as_str(), "" | "ANONYMOUS");
+        Self {
+            details: visible.then_some(time),
+            guild: (visible || p.guild.is_some()).then_some(time),
+        }
+    }
+}
+
+impl Raid {
+    fn observe(&mut self, name: &str, player: &Player, seen: Observed, live: bool) {
+        let cached = self
+            .players
+            .entry(name.to_owned())
+            .or_insert_with(|| player.clone());
+        let old = self.observations.entry(name.to_owned()).or_default();
+        if seen.details.is_some()
+            && (seen.details > old.details || live && seen.details == old.details)
+        {
+            cached.class.clone_from(&player.class);
+            cached.level = player.level;
+            old.details = seen.details;
+        }
+        if seen.guild.is_some() && (seen.guild > old.guild || live && seen.guild == old.guild) {
+            cached.guild.clone_from(&player.guild);
+            old.guild = seen.guild;
+        }
+    }
+
+    pub fn merge_players(&mut self, players: Roster, mut observations: BTreeMap<String, Observed>) {
+        for (name, p) in players {
+            self.observe(
+                &name,
+                &p,
+                observations.remove(&name).unwrap_or_default(),
+                false,
+            );
+        }
+    }
+
+    // Older saves predate per-player timestamps. Infer them once from their ticks.
+    pub fn infer_observations(&mut self) {
+        if !self.observations.is_empty() {
+            return;
+        }
+        for tick in &self.ticks {
+            for (name, p) in &tick.players {
+                let seen = Observed::from_player(p, tick.time);
+                let old = self.observations.entry(name.clone()).or_default();
+                old.details = old.details.max(seen.details);
+                old.guild = old.guild.max(seen.guild);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

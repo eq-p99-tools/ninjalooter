@@ -11,7 +11,7 @@ import { FilePicker, type PickKind, needsPicker } from "./FilePicker";
 import { Bidding, Pending } from "./Bidding";
 import { Attendance } from "./Attendance";
 import { Population, Overview, Timers } from "./Rosters";
-import { Settings, type Page } from "./Settings";
+import { Settings } from "./Settings";
 import { Replay } from "./Replay";
 import {
   Confirm,
@@ -32,11 +32,19 @@ type News = {
   update: { tag: string } | null;
 };
 type Dialog =
-  Page | "Ignored" | "Settings" | "Replay" | "Clear" | "Install" | "Installed";
+  | "Tools"
+  | "Alliances"
+  | "Ignored"
+  | "Settings"
+  | "Replay"
+  | "Clear"
+  | "Install"
+  | "Installed";
 export function App() {
   const [data, set] = useState<Snapshot>();
   const revision = useRef<number | null>(null);
   const [dialog, open] = useState<Dialog>();
+  const [previewTheme, preview] = useState<string>();
   const [picker, pick] = useState<PickKind>();
   const nativeDialogs = data?.options["theme.native_file_dialogs"] ?? "true";
   const [failure, fail] = useState("");
@@ -193,6 +201,7 @@ export function App() {
     },
   };
   const close = () => {
+    preview(undefined);
     fail("");
     open(undefined);
   };
@@ -287,17 +296,11 @@ export function App() {
     </div>
   );
   const activeDialog = document.querySelector("dialog[open]");
-  const pages: Page[] = [
-    "Options",
-    "Bidding",
-    "Alliances",
-    "Item rules",
-    "Messages",
-    "Alerts",
-  ];
   return (
     <AppProviders
-      theme={ThemeModeSchema.catch("system").parse(options["theme.mode"])}
+      theme={ThemeModeSchema.catch("system").parse(
+        previewTheme ?? options["theme.mode"],
+      )}
     >
       <RaidContext.Provider value={controller}>
         <div className="app-shell">
@@ -349,6 +352,9 @@ export function App() {
                   "raid tick",
                 )}
               </span>
+              <Button variant="secondary" onClick={() => modal("Tools")}>
+                Tools…
+              </Button>
               <Button variant="secondary" onClick={() => modal("Settings")}>
                 Settings…
               </Button>
@@ -385,18 +391,9 @@ export function App() {
             >
               <Pending ignored />
             </Modal>
-          ) : dialog === "Settings" ? (
-            <Modal title="Settings" close={close}>
-              <div className="settings-hub">
-                {pages.map((page) => (
-                  <Button
-                    key={page}
-                    variant="secondary"
-                    onClick={() => modal(page)}
-                  >
-                    {page === "Bidding" ? "Bid settings" : page}
-                  </Button>
-                ))}
+          ) : dialog === "Tools" ? (
+            <Modal title="Tools" close={close}>
+              <div className="tool-actions">
                 <Button
                   variant="secondary"
                   onClick={() => {
@@ -441,7 +438,7 @@ export function App() {
               close={close}
               accept={() => file("clear")}
             >
-              Clear all raid data?{" "}
+              Clear this raid? Cached players and kill timers will be kept.{" "}
               {yes(options.backup_on_clear)
                 ? "A backup will be saved first."
                 : "Automatic backup is disabled."}
@@ -464,7 +461,14 @@ export function App() {
               <Button onClick={() => file("quit")}>Quit</Button>
             </Modal>
           ) : (
-            dialog && <Settings page={dialog} close={close} />
+            dialog && (
+              <Settings
+                key={dialog}
+                title={dialog}
+                close={close}
+                previewTheme={preview}
+              />
+            )
           )}
         </div>
       </RaidContext.Provider>

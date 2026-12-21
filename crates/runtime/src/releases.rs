@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 use std::{
-    io::{Cursor, Read},
+    io::{Cursor, Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -183,32 +183,121 @@ pub fn download(info: &Update) -> Result<Vec<u8>> {
     checked_payload(info, bytes, &sums)
 }
 
-/// Keep the last executable alongside the new one. Staging and rename stay on the same volume.
-pub fn replace(current: &Path, bytes: &[u8]) -> Result<PathBuf> {
-    let dir = current.parent().context("No executable directory")?;
-    let backup = dir.join(format!("ninjalooter-{}.backup", uuid::Uuid::new_v4()));
-    let stage = dir.join(format!(".ninjalooter-{}.new", uuid::Uuid::new_v4()));
-    crate::storage::atomic(&stage, bytes)?;
-    std::fs::set_permissions(&stage, current.metadata()?.permissions())?;
-    let mut tries = 0;
-    loop {
-        match std::fs::rename(current, &backup) {
-            Ok(()) => break,
-            Err(e) if matches!(e.raw_os_error(), Some(32 | 33)) && tries < 20 => {
-                std::thread::sleep(Duration::from_millis(125));
-                tries += 1;
-            }
-            Err(e) => {
-                let _ = std::fs::remove_file(&stage);
-                return Err(e.into());
+/// Both files are staged alongside the app. No step renames the working
+/// executable away, so an interruption always leaves a launchable version.
+pub struct StagedUpdate {
+    pub backup: PathBuf,
+    stage: tempfile::TempPath,
+}
+
+fn sibling(current: &Path, label: &str) -> Result<tempfile::NamedTempFile> {
+    let mut tmp = tempfile::Builder::new()
+        .prefix(label)
+        .suffix(if cfg!(windows) { ".exe" } else { ".AppImage" })
+        .tempfile_in(current.parent().context("No executable directory")?)?;
+    tmp.as_file_mut()
+        .set_permissions(current.metadata()?.permissions())?;
+    Ok(tmp)
+}
+
+pub fn stage(current: &Path, bytes: &[u8]) -> Result<StagedUpdate> {
+    let mut stage = sibling(current, ".ninjalooter-new-")?;
+    stage.write_all(bytes)?;
+    stage.as_file().sync_all()?;
+    let mut backup = sibling(current, "ninjalooter-previous-")?;
+    std::io::copy(&mut std::fs::File::open(current)?, &mut backup)?;
+    backup.as_file().sync_all()?;
+    let (_, backup) = backup.keep()?;
+    Ok(StagedUpdate {
+        backup,
+        stage: stage.into_temp_path(),
+    })
+}
+
+impl StagedUpdate {
+    pub fn publish(self, current: &Path) -> Result<PathBuf> {
+        self.stage.persist(current).with_context(|| {
+            format!(
+                "Could not replace {}. The current version is still installed.",
+                current.display()
+            )
+        })?;
+        Ok(self.backup)
+    }
+}
+
+// Windows holds a running image open. The verified backup runs this same
+// binary in helper mode, waiting for the parent's pipe to close before publish.
+#[cfg(windows)]
+pub mod windows {
+    use super::*;
+    use std::process::{ChildStdin, Command, Stdio};
+    pub const FINISH: &str = "--finish-ninjalooter-update";
+    pub fn defer(current: &Path, bytes: &[u8]) -> Result<(PathBuf, ChildStdin)> {
+        let staged = stage(current, bytes)?;
+        let stage = staged.stage.keep()?;
+        let mut child = Command::new(&staged.backup)
+            .arg(FINISH)
+            .arg(current)
+            .arg(&stage)
+            .arg(format!("{:x}", Sha256::digest(bytes)))
+            .stdin(Stdio::piped())
+            .spawn()
+            .context("Cannot start update helper. Current version unchanged.")?;
+        Ok((staged.backup, child.stdin.take().context("No update pipe")?))
+    }
+
+    pub fn finish() -> Result<()> {
+        let mut args = std::env::args_os().skip(2);
+        let current = PathBuf::from(args.next().context("Missing destination")?);
+        let stage = PathBuf::from(args.next().context("Missing staged update")?);
+        let digest = args.next().context("Missing digest")?;
+        let helper = std::env::current_exe()?;
+        ensure!(
+            current.parent() == helper.parent()
+                && stage.parent() == helper.parent()
+                && helper
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("ninjalooter-previous-"))
+                && stage
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with(".ninjalooter-new-"))
+                && current
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("exe")),
+            "Invalid update paths"
+        );
+        std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
+        ensure!(
+            std::fs::read(&current)? == std::fs::read(&helper)?,
+            "Installed version changed while waiting"
+        );
+        let bytes = std::fs::read(&stage)?;
+        ensure!(
+            digest == format!("{:x}", Sha256::digest(&bytes)).as_str(),
+            "Staged update changed"
+        );
+        // Publish exactly the bytes just verified. The parent may still be
+        // releasing its executable after closing the last pipe handle.
+        let mut new = sibling(&current, ".ninjalooter-install-")?;
+        new.write_all(&bytes)?;
+        new.as_file().sync_all()?;
+        let mut pending = new.into_temp_path();
+        for attempt in 0..=80 {
+            match pending.persist(&current) {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(stage);
+                    return Ok(());
+                }
+                Err(e) if attempt < 80 && matches!(e.error.raw_os_error(), Some(5 | 32 | 33)) => {
+                    pending = e.path;
+                    std::thread::sleep(Duration::from_millis(125));
+                }
+                Err(e) => return Err(e.error.into()),
             }
         }
+        unreachable!()
     }
-    if let Err(e) = std::fs::rename(&stage, current) {
-        std::fs::rename(&backup, current).context("Cannot restore executable backup")?;
-        return Err(e.into());
-    }
-    Ok(backup)
 }
 
 #[cfg(test)]
@@ -220,10 +309,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let current = dir.path().join("ninjalooter.exe");
         std::fs::write(&current, b"old build").unwrap();
-        let backup = replace(&current, b"new build").unwrap();
+        let update = stage(&current, b"new build").unwrap();
+        assert_eq!(std::fs::read(&current).unwrap(), b"old build");
+        let backup = update.publish(&current).unwrap();
         assert_eq!(std::fs::read(&current).unwrap(), b"new build");
         assert_eq!(std::fs::read(backup).unwrap(), b"old build");
     }
+    #[test]
+    fn interrupted_or_failed_publish_keeps_the_launch_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let current = dir.path().join("ninjalooter.exe");
+        std::fs::write(&current, b"working").unwrap();
+        drop(stage(&current, b"next").unwrap());
+        assert_eq!(std::fs::read(&current).unwrap(), b"working");
+        let prepared = stage(&current, b"next").unwrap();
+        std::fs::remove_file(&prepared.stage).unwrap();
+        assert!(prepared.publish(&current).is_err());
+        assert_eq!(std::fs::read(&current).unwrap(), b"working");
+    }
+
     #[test]
     fn release_filters_are_numeric_and_stable_users_skip_preview() {
         let releases = || {

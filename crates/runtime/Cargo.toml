@@ -21,3 +21,8 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 semver = "1"
 zip = { version = "4", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
+
+# A separate main lets a temporary copy run the real Windows update helper.
+[[test]]
+name = "update_process"
+harness = false

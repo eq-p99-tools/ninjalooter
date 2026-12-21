@@ -70,7 +70,7 @@ impl Engine {
                 raidtick: within_tick(time, self.last_tick),
             });
         } else if let Some(player) = PLAYER.captures(body) {
-            self.record_player(player);
+            self.record_player(player, time);
         } else if is_tick(body) {
             self.last_tick = Some(time);
         } else if let Some(m) = CREDITT.captures(body) {
@@ -126,7 +126,7 @@ impl Engine {
         }
     }
 
-    fn record_player(&mut self, m: regex::Captures<'_>) {
+    fn record_player(&mut self, m: regex::Captures<'_>, time: DateTime) {
         let Some(who) = &mut self.who else { return };
         let name = &m[3];
         let player = Player {
@@ -138,16 +138,13 @@ impl Engine {
             level: m.get(1).and_then(|v| v.as_str().parse().ok()).unwrap_or(0),
             guild: m.get(4).map(|v| v.as_str().to_owned()),
         };
-        let known = self
-            .raid
-            .players
-            .entry(name.to_owned())
-            .or_insert_with(|| player.clone());
-        if player.class != "ANONYMOUS" {
-            known.clone_from(&player);
-        } else if player.guild.is_some() {
-            known.guild.clone_from(&player.guild);
-        }
+        self.raid.observe(
+            name,
+            &player,
+            crate::Observed::from_player(&player, time),
+            true,
+        );
+        let known = &self.raid.players[name];
         if name == self.settings.operator {
             if let Some(alliance) = player
                 .guild

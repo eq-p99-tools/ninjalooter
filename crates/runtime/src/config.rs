@@ -45,7 +45,7 @@ grats_message_roll = "Gratss {player} on [{item}] with {roll} / {target}!"
 [theme]
 mode = system
 dark_mode = true
-native_file_dialogs = false
+native_file_dialogs = true
 [alerts]
 text_enabled = true
 audio_enabled = true
@@ -289,7 +289,21 @@ impl Config {
         self.options[k].parse().unwrap_or_default()
     }
 
-    pub fn change(&self, root: &Path, mut changes: Options) -> Result<Self> {
+    pub fn change(&self, root: &Path, changes: Options) -> Result<Self> {
+        self.commit(root, self.prepare(root, changes)?)
+    }
+
+    pub fn load_rules(&mut self, root: &Path) -> Result<()> {
+        let mut items = Self::open(root)?.settings.items;
+        if !self.options["min_dkp.sheet_url"].is_empty() {
+            Arc::make_mut(&mut items).extend(sheet(self)?);
+        }
+        self.settings.items = items;
+        Ok(())
+    }
+
+    pub(crate) fn prepare(&self, root: &Path, mut changes: Options) -> Result<Self> {
+        let refresh = changes.keys().any(|k| k.starts_with("min_dkp."));
         for (k, v) in &changes {
             ensure!(
                 self.options.contains_key(k) && !v.contains(['\n', '\r', '\0']),
@@ -307,6 +321,14 @@ impl Config {
         let mut cfg = Self::build(self.raw.clone(), opts)?;
         cfg.settings.items = self.settings.items.clone();
         cfg.settings.operator.clone_from(&self.settings.operator);
+        if refresh {
+            cfg.load_rules(root)
+                .context("Settings unchanged. Could not load item rules")?;
+        }
+        Ok(cfg)
+    }
+
+    pub(crate) fn commit(&self, root: &Path, mut cfg: Self) -> Result<Self> {
         let mut updates: Options = cfg
             .options
             .iter()
@@ -395,6 +417,10 @@ pub fn sheet(cfg: &Config) -> Result<HashMap<String, Item>> {
         ))
         .send()?
         .error_for_status()?;
+    parse_sheet(opt, data)
+}
+
+fn parse_sheet(opt: &Options, data: impl std::io::Read) -> Result<HashMap<String, Item>> {
     let mut csv = csv::Reader::from_reader(data);
     let headers = csv.headers()?.clone();
     let index = |name: &str| {
@@ -432,4 +458,18 @@ pub fn sheet(cfg: &Config) -> Result<HashMap<String, Item>> {
         );
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sheet_missing_a_required_column_is_not_a_valid_replacement() {
+        let opts = parse(DEFAULTS);
+        let good = parse_sheet(&opts, &b"Item,Minimum\nBlade of Carnage,25\n"[..]).unwrap();
+        assert_eq!(good["blade of carnage"].min_dkp, Some(25));
+        let err = parse_sheet(&opts, &b"Item,Price\nBlade of Carnage,50\n"[..]).unwrap_err();
+        assert!(err.to_string().contains("Missing minimum column"));
+    }
 }
