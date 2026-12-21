@@ -206,7 +206,8 @@ class TestModels(base.NLTestBase):
         self.assertEqual("Peter", auc.bids[1])
         self.assertEqual("Paul", auc.bids[5])
 
-    def test_DKPAuction_model_bid_text(self):
+    @mock.patch.object(models.Auction, "time_remaining", return_value=datetime.timedelta(seconds=150))
+    def test_DKPAuction_model_bid_text(self, _remaining):
         item_name = 'Copper Disc'
         itemdrop = models.ItemDrop(item_name, "Jim", "timestamp")
         auc = models.DKPAuction(itemdrop, 'VCR', min_dkp=3)
@@ -215,8 +216,7 @@ class TestModels(base.NLTestBase):
         config.PRIMARY_BID_CHANNEL = 'auc'
         self.assertEqual(
             "/AUC ~[Copper Disc] (DRU, SHD) - BID IN /AUC, MIN 3 DKP. "
-            "You MUST include the item name in your bid! Closing in {}. "
-            .format(auc.time_remaining_text()),
+            "You MUST include the item name in your bid! Closing in 2m30s. ",
             auc.bid_text())
 
         # Valid bid
@@ -229,8 +229,7 @@ class TestModels(base.NLTestBase):
         self.assertEqual(
             "/SHOUT ~[Copper Disc] (DRU, SHD) - BID IN /SHOUT. "
             "You MUST include the item name in your bid! Currently: "
-            "`Peter` with 3 DKP - Closing in {}! "
-            .format(auc.time_remaining_text()),
+            "`Peter` with 3 DKP - Closing in 2m30s! ",
             auc.bid_text())
 
         item_name = 'Golden Jasper Earring'
@@ -241,8 +240,7 @@ class TestModels(base.NLTestBase):
         config.PRIMARY_BID_CHANNEL = 'gu'
         self.assertEqual(
             "/GU ~[Golden Jasper Earring] - BID IN /GU, MIN 3 DKP. "
-            "You MUST include the item name in your bid! Closing in {}. "
-            .format(auc.time_remaining_text()),
+            "You MUST include the item name in your bid! Closing in 2m30s. ",
             auc.bid_text())
 
     def test_zero_is_a_roll_and_uses_the_players_attempt(self):

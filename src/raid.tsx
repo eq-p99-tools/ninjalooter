@@ -8,7 +8,8 @@ import {
 } from "react";
 import { Button } from "./components";
 
-export const channels = ["say", "auc", "ooc", "shout", "gu"];
+export const dropChannels = ["say", "ooc", "auc", "shout", "gu"];
+export const bidChannels = [...dropChannels, "tell"];
 export type Options = Record<string, string>;
 export type Alliance = { name: string; guilds: string[] };
 export type Player = { class: string; level: number; guild: string | null };

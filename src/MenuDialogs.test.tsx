@@ -541,7 +541,7 @@ it("edits every checkbox, list and field in Settings and retries a rejected save
     "theme.native_file_dialogs",
   ]);
   dialogClick("Bidding");
-  for (const channel of ["gu", "say", "auc", "ooc", "shout"])
+  for (const channel of ["gu", "say", "auc", "ooc", "tell", "shout"])
     fill("Announce in", channel);
   expected.primary_bid_channel = "shout";
   for (const [label, key] of [
@@ -553,7 +553,7 @@ it("edits every checkbox, list and field in Settings and retries a rejected save
     expect(choices).toHaveLength(key === "drop_channels" ? 5 : 6);
     for (const choice of choices) fireEvent.click(choice);
     expected[key] =
-      "say,auc,ooc,shout,gu" + (key === "bid_channels" ? ",tell" : "");
+      "say,ooc,auc,shout,gu" + (key === "bid_channels" ? ",tell" : "");
   }
   for (const [label, key] of [
     ["Restrict bids to alliance", "restrict_bids"],

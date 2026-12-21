@@ -3,7 +3,14 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { THEME_OPTIONS } from "./app/theme";
 import { Button } from "./components";
-import { channels, Modal, useRaid, yes, type Options } from "./raid";
+import {
+  bidChannels,
+  dropChannels,
+  Modal,
+  useRaid,
+  yes,
+  type Options,
+} from "./raid";
 
 const flags: Record<string, string> = {
   "theme.native_file_dialogs": "Use native file dialogs",
@@ -233,15 +240,15 @@ export function Settings({
                   value={opts.primary_bid_channel}
                   onChange={(e) => put("primary_bid_channel", e.target.value)}
                 >
-                  {channels.map((c) => (
+                  {bidChannels.map((c) => (
                     <option key={c} value={c}>
                       /{c}
                     </option>
                   ))}
                 </select>
               </label>
-              {channel("drop_channels", "Drops", channels)}
-              {channel("bid_channels", "Bids", [...channels, "tell"])}
+              {channel("drop_channels", "Drops", dropChannels)}
+              {channel("bid_channels", "Bids", bidChannels)}
               {flagsFor(
                 "restrict_bids",
                 "restrict_export",

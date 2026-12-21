@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # The Windows differential test extracts the pinned Python reference.
+          fetch-depth: ${{ runner.os == 'Windows' && '0' || '1' }}
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
           components: rustfmt, clippy
@@ -46,3 +48,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --locked --all-targets -- -D warnings
+      - name: Compare live raids, interactions and screenshots against Qt
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/parity/run.py

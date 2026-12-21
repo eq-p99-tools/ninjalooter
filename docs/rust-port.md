@@ -2,6 +2,36 @@
 
 Use [Python at 98a7fab](https://github.com/eq-p99-tools/ninjalooter/tree/98a7fab81b8e3240ed90b81572378261ed3641a7) as the behavior reference. Preserve the decisions a raid leader can make, the messages they paste into EQ, and the data they take home. Layout, scheduling, storage internals and algorithms can change. Record any deliberate behavior change here with its rationale and a test.
 
+## Live raid and desktop comparison
+
+On Windows, use a checkout containing commit `98a7fab`, Rust, Node, pnpm, Edge and a Python environment with the dependencies from `pyproject.toml`. The Windows checks job runs the same suite. From the repository root in a fresh virtual environment run
+
+```powershell
+python -m pip install .
+pnpm install --frozen-lockfile --ignore-scripts
+python scripts/parity/run.py
+```
+
+An existing tox environment also works with `.tox\py3\Scripts\python.exe scripts/parity/run.py`. Use `--no-browser` to run just the paired Qt and Rust processes. Set `CHROMIUM` to select another Chromium executable. The runner builds the Rust example and prints a unique directory under `target/parity-*`. Open `light/report.html` or `dark/report.html` there to compare screenshots. Keep their adjacent image files together. Checkpoint JSON, input files, process logs and exports stay in the same disposable directory.
+
+The [runner](../scripts/parity/run.py) starts three comparisons concurrently. Each has separate INIs and log directories. The Python parser and Rust session attach at EOF, then read identical byte batches from real files. The test controls when each poll happens. A restart launches fresh processes against their own saves. The [fixture](../scripts/parity/raid.py) covers rosters, messages, kills, multiple drops, simultaneous auctions, ties, rejected bids, copy actions and reopening a completed auction.
+
+| Run | Python reference | What to expect |
+| --- | --- | --- |
+| Light | Original source extracted by Git at 98a7fab | First roll of 7 counts. The retry of 999 loses to the first attempt. |
+| Dark | Python in the Rust checkout | First roll of 0 counts. The retry is ignored. Both runs award the tie to Peter and Bill. |
+| Split writes | Original source at 98a7fab | [Explicit assertions](../scripts/parity/boundaries.py) cover original Python rejecting zero, losing a split drop or roller, consuming CR before LF and marking an old unmarked roster as a raid tick. Rust retains the partial input and requires a real tick marker. |
+
+Raid comparisons retain entry order, roster order, winners, messages and log timestamps. Generated IDs differ. The tests allow up to one second of countdown skew and two seconds between wall-clock clicks, check batched drop notifications and compare populated cells in both workbook formats. They do not compare Excel styles.
+
+Qt runs its real widgets offscreen, with clipboard, tray, audio and release fetches isolated. Chromium renders the app from Rust snapshots with a simulated Tauri bridge. It checks the commands emitted by clicks against the actions exercised on the runtime. The suite aligns row selections for screenshots and compares table content, dimensions, visible rows, controls and theme on the seven shared tabs and four detail views. It allows the Rust status bar, compact timestamps, default attendance selections, extra columns and population ranges. Raid Groups remains excluded. The apps render their own diagnostic logs and the same synthetic release note. A passing run still leaves native dialogs, real clipboard and tray integration, operating-system scheduling and other display scales to desktop testing.
+
+## Audio checks
+
+`cargo test -p ninjalooter audio::` feeds a drop and a raid tick through the log monitor, advances the auction and reminder clocks, and checks the four expected recordings through a Rodio mixer. The stress test plays 10,000 short custom WAV cues into one in-memory output, then simulates a device failure, a failed reconnect and recovery. These checks need no audio hardware.
+
+On a machine with speakers or headphones, run `cargo test -p ninjalooter audio::tests::silent_device_smoke -- --ignored --exact`. It sends 100 silent cues through the system output, checks for a single successful open and waits for playback to drain. This does not measure audible volume or verify the physical speakers.
+
 ## Reference replay
 
 Run [one synthetic raid](../ninjalooter/tests/fixtures/raid_replay.json) through a Rust library without a webview. The [Python tests](../ninjalooter/tests/test_replay_parity.py) verify the same expectations. Run them with `python -m tox -e py3` from the project virtual environment. The fixture uses unrestricted bidding, allows droppable items, and starts with empty state for each case. Times are inclusive EQ local timestamps. Compare the fields in each case, ignoring generated UUIDs.

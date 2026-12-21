@@ -363,6 +363,55 @@ it("keeps Qt menu order and shortcuts with Theme in the Dark Mode slot", async (
   );
   await waitFor(() => expect(data.options["alerts.text_enabled"]).toBe("true"));
 });
+it("follows the Qt keyboard path past disabled Excel into and back out of Alliance", async () => {
+  const data = fixture();
+  data.options.allow_excel_export = "false";
+  const calls = mount(data);
+  await screen.findByRole("menubar");
+  fireEvent.keyDown(window, { altKey: true, key: "f" });
+  expect(document.activeElement).toBe(menuItem("Configure Log Directory"));
+  for (const [key, label] of [
+    ["ArrowDown", "Export to EQDKPlus"],
+    ["ArrowRight", "Always On Top"],
+    ["ArrowRight", "Show Ignored Items..."],
+    ["ArrowDown", "Alliance"],
+    ["ArrowRight", "Kingdom"],
+    ["ArrowLeft", "Alliance"],
+    ["Escape", "Bidding"],
+  ]) {
+    fireEvent.keyDown(document.activeElement!, { key });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(label);
+  }
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(calls).toEqual([]);
+});
+
+it("preserves empty channel lists and restores individual channels like Qt", async () => {
+  const data = fixture();
+  data.options.drop_channels = "OOC , say";
+  data.options.bid_channels = "tell";
+  mount(data);
+  await screen.findByRole("menubar");
+  async function toggle(
+    group: "Drop" | "Bid",
+    name: string,
+    checked: boolean,
+    expected: string,
+  ) {
+    fireEvent.click(menuItem("Bidding"));
+    fireEvent.click(menuItem(group + " Channels"));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name, checked }));
+    const key = group === "Drop" ? "drop_channels" : "bid_channels";
+    await waitFor(() => expect(data.options[key]).toBe(expected));
+  }
+  await toggle("Drop", "ooc", true, "say");
+  await toggle("Drop", "say", true, "");
+  await toggle("Bid", "tell", true, "");
+  await toggle("Drop", "ooc", false, "ooc");
+  await toggle("Bid", "gu", false, "gu");
+  expect(data.options.drop_channels).toBe("ooc");
+});
+
 it("selects a named theme from Options and keeps System Default distinct", async () => {
   const data = fixture();
   data.options["theme.mode"] = "system";

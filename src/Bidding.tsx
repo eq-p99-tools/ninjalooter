@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Button } from "./components";
 import {
   Box,
-  channels,
+  bidChannels,
   Panes,
   Check,
   Grid,
@@ -278,7 +278,7 @@ function Auctions({ history = false }: { history?: boolean }) {
               value={options.primary_bid_channel}
               onChange={(e) => config({ primary_bid_channel: e.target.value })}
             >
-              {channels.map((c) => (
+              {bidChannels.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>

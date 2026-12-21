@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { THEME_OPTIONS } from "./app/theme";
 import { ThemeModeSchema } from "./ipc/schemas";
-import { useRaid, yes } from "./raid";
+import { bidChannels, dropChannels, useRaid, yes } from "./raid";
 
 type Action = {
   label: string;
@@ -68,7 +68,6 @@ export function MenuBar({
         }),
     }));
   };
-  const common = ["say", "ooc", "auc", "shout", "gu"];
   const theme = ThemeModeSchema.catch("system").parse(options["theme.mode"]);
   const menus: Entry[][] = [
     [
@@ -150,10 +149,10 @@ export function MenuBar({
           { label: "Edit Alliances...", run: () => modal("Alliances") },
         ],
       },
-      { label: "&Drop Channels", children: channels("drop_channels", common) },
+      { label: "&Drop Channels", children: channels("drop_channels", dropChannels) },
       {
         label: "&Bid Channels",
-        children: channels("bid_channels", [...common, "tell"]),
+        children: channels("bid_channels", bidChannels),
       },
       toggle("Restrict Bids to Alliance", "restrict_bids"),
       toggle("Restrict &Export to Alliance", "restrict_export"),

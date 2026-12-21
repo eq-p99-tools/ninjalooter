@@ -1,15 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod picker;
 mod replay_bounds;
 
 use anyhow::{ensure, Context, Result};
 use ninjalooter_runtime::{
-    actions::Action,
-    config::Options,
-    export, releases, replay,
-    session::{Alert, Session},
-    storage, tail,
+    actions::Action, config::Options, export, releases, replay, session::Session, storage, tail,
 };
 use serde_json::{json, Value};
 use std::{
@@ -614,34 +611,6 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     app.manage(top);
     Ok(())
 }
-fn audio(alert: &Alert, path: &str, root: &std::path::Path) -> Result<Vec<u8>> {
-    if !path.is_empty() {
-        let file = root.join(path);
-        if file.is_file() || !path.replace('\\', "/").starts_with("data/sounds/") {
-            return Ok(std::fs::read(file)?);
-        }
-    }
-    let data: &[u8] = match alert.kind {
-        "auction_expiring" => include_bytes!("../../data/sounds/auc_expiring.mp3"),
-        "new_drop" => include_bytes!("../../data/sounds/new_drop.mp3"),
-        "new_raidtick" => include_bytes!("../../data/sounds/new_raidtick.mp3"),
-        _ => include_bytes!("../../data/sounds/raidtick_reminder.mp3"),
-    };
-    Ok(data.to_vec())
-}
-fn open_audio_device(failed: Arc<AtomicBool>) -> Result<rodio::MixerDeviceSink> {
-    // Reuse the output across cues. The stream callback only marks it for
-    // replacement on the next cue, without blocking the audio thread.
-    let device = rodio::DeviceSinkBuilder::from_default_device()
-        .and_then(|builder| {
-            builder
-                .with_error_callback(move |_| failed.store(true, Ordering::Release))
-                .open_sink_or_fallback()
-        })
-        // Retain rodio's fallback to other devices if the default cannot open.
-        .or_else(|_| rodio::DeviceSinkBuilder::open_default_sink())?;
-    Ok(device)
-}
 fn monitor_step(d: &Desktop, scan: bool) -> Result<()> {
     let reader = d.reader.lock().expect("log reader");
     if d.closed.load(Ordering::Acquire) {
@@ -665,7 +634,6 @@ fn monitor(app: AppHandle, d: Desktop) {
     let root = d.lock().root.clone();
     let mut count = 0;
     let mut sink = None;
-    let audio_failed = Arc::new(AtomicBool::new(false));
     let mut last_error = String::new();
     let mut title_label = String::new();
     while !d.closed.load(Ordering::Acquire) {
@@ -712,24 +680,8 @@ fn monitor(app: AppHandle, d: Desktop) {
                         .body(&alert.message)
                         .show();
                 }
-                if !alert.kind.is_empty() && cfg.enabled("alerts.audio_enabled") {
-                    let result = (|| -> Result<()> {
-                        let path = &cfg.options[&format!("alerts.{}", alert.kind)];
-                        let bytes = audio(&alert, path, &root)?;
-                        if audio_failed.swap(false, Ordering::AcqRel) {
-                            sink = None;
-                        }
-                        if sink.is_none() {
-                            sink = Some(open_audio_device(audio_failed.clone())?);
-                        }
-                        if let Some(device) = &sink {
-                            rodio::play(device.mixer(), std::io::Cursor::new(bytes))?.detach();
-                        }
-                        Ok(())
-                    })();
-                    if let Err(e) = result {
-                        d.lock().log("WARN", format!("Alert audio failed: {e}"));
-                    }
+                if let Err(e) = audio::play(&mut sink, &cfg, &root, &alert, audio::open) {
+                    d.lock().log("WARN", format!("Alert audio failed: {e}"));
                 }
             }
         }
@@ -881,38 +833,6 @@ mod tests {
             assert_eq!(reference[kind]["size"][0].as_f64(), Some(width));
             assert_eq!(reference[kind]["size"][1].as_f64(), Some(height));
         }
-    }
-
-    #[test]
-    fn bundled_alerts_and_custom_wave_decode_without_an_audio_device() {
-        let dir = tempfile::tempdir().unwrap();
-        for kind in [
-            "new_drop",
-            "new_raidtick",
-            "auction_expiring",
-            "raidtick_reminder",
-        ] {
-            let alert = Alert {
-                kind,
-                title: String::new(),
-                message: String::new(),
-            };
-            let bytes = audio(&alert, "", dir.path()).unwrap();
-            let mut samples = rodio::Decoder::try_from(std::io::Cursor::new(bytes)).unwrap();
-            assert!(samples.any(|s| s != 0.0), "{kind} is silent");
-        }
-        let custom = include_bytes!("../../data/sounds/new_drop.wav");
-        fs::write(dir.path().join("custom.wav"), custom).unwrap();
-        let alert = Alert {
-            kind: "new_drop",
-            title: String::new(),
-            message: String::new(),
-        };
-        let bytes = audio(&alert, "custom.wav", dir.path()).unwrap();
-        assert_eq!(bytes.len(), custom.len());
-        let mut samples = rodio::Decoder::try_from(std::io::Cursor::new(bytes)).unwrap();
-        assert!(samples.any(|s| s != 0.0));
-        assert!(audio(&alert, "missing.wav", dir.path()).is_err());
     }
 
     fn desktop(dir: &std::path::Path) -> (Desktop, fs::File) {
