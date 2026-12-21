@@ -1,3 +1,4 @@
+import { FilePicker } from "./FilePicker";
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { THEME_OPTIONS } from "./app/theme";
@@ -66,6 +67,7 @@ function encode(rows: Alliance[]) {
 }
 export function Settings({ page, close }: { page: Page; close: () => void }) {
   const { data, config, error, notice } = useRaid();
+  const [sound, pick] = useState<string>();
   const [initial] = useState(data.options);
   const [opts, set] = useState(initial);
   const [rows, edit] = useState(
@@ -275,9 +277,11 @@ export function Settings({ page, close }: { page: Page; close: () => void }) {
                 <Button
                   variant="secondary"
                   onClick={() =>
-                    invoke<string | null>("file_action", { kind: "sound" })
-                      .then((path) => path && put(k, path))
-                      .catch(error)
+                    !yes(opts["theme.native_file_dialogs"])
+                      ? pick(k)
+                      : invoke<string | null>("file_action", { kind: "sound" })
+                          .then((path) => path && put(k, path))
+                          .catch(error)
                   }
                 >
                   Browse
@@ -382,6 +386,16 @@ export function Settings({ page, close }: { page: Page; close: () => void }) {
           </Button>
         </div>
       </form>
+      {sound && (
+        <FilePicker
+          kind="sound"
+          close={() => pick(undefined)}
+          choose={(path) => {
+            put(sound, path);
+            pick(undefined);
+          }}
+        />
+      )}
     </Modal>
   );
 }

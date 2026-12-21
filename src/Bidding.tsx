@@ -13,6 +13,7 @@ import {
   yes,
   type Auction,
   type Drop,
+  type Column,
   type Entry,
 } from "./raid";
 
@@ -127,12 +128,11 @@ function Editor({ a, close }: { a: Auction; close: () => void }) {
 function droppable(meta?: { nodrop: boolean | null }) {
   return meta?.nodrop == null ? "—" : meta.nodrop ? "No" : "Yes";
 }
-function Pending() {
+export function Pending({ ignored = false }: { ignored?: boolean }) {
   const {
     data: { items, options, raid },
     act,
   } = useRaid();
-  const [ignored, show] = useState(false);
   const [id, select] = useState("");
   const rows = ignored ? raid.ignored : raid.pending;
   const d = rows.find((r) => r.id === id) ?? rows[0];
@@ -140,6 +140,16 @@ function Pending() {
     r.minimum ?? items[r.name]?.min_dkp ?? Number(options["min_dkp.default"]);
   const rule = (r: Drop) =>
     ({ [-1]: "Roll", [-2]: "Bank", [-3]: "Unknown" })[minimum(r)] ?? minimum(r);
+  const columns: Column<Drop>[] = [
+    ["Report time", (r) => r.time, (r) => stamp(r.time)],
+    ["Reporter", (r) => r.reporter],
+    ["Item", (r) => r.name],
+  ];
+  if (!ignored) columns.push(["Min DKP", rule]);
+  columns.push(
+    ["Restrictions", (r) => items[r.name]?.classes.join(", ") || "—"],
+    ["Droppable", (r) => droppable(items[r.name])],
+  );
   const [edit, set] = useState<{ id: string; amount: string } | null>(null);
   const amount =
     edit?.id === d?.id && edit
@@ -209,20 +219,11 @@ function Pending() {
             </>
           )}
           <Wiki item={d} />
-          <span className="fill" />
-          <label>
-            <input
-              type="checkbox"
-              checked={ignored}
-              onChange={(e) => show(e.target.checked)}
-            />{" "}
-            Show ignored
-          </label>
         </>
       }
     >
       <Grid
-        label="Drops"
+        label={ignored ? "Ignored drops" : "Drops"}
         rows={rows}
         id={(r) => r.id}
         selected={d?.id}
@@ -238,14 +239,7 @@ function Pending() {
                 .join(", ") +
               "."
         }
-        columns={[
-          ["Report time", (r) => r.time, (r) => stamp(r.time)],
-          ["Reporter", (r) => r.reporter],
-          ["Item", (r) => r.name],
-          ["Min DKP", rule],
-          ["Restrictions", (r) => items[r.name]?.classes.join(", ") || "—"],
-          ["Droppable", (r) => droppable(items[r.name])],
-        ]}
+        columns={columns}
       />
     </Box>
   );

@@ -19,11 +19,15 @@
   max-width: 60%;
 }
 .menubar {
+  display: flex;
   position: relative;
   z-index: 5;
+  flex-shrink: 0;
   background: var(--bg-tab);
-  padding: 4px 8px;
-  gap: 2px;
+  padding: 0 3px;
+  font:
+    12px "Segoe UI",
+    sans-serif;
 }
 .menubar button,
 .zone button {
@@ -31,31 +35,103 @@
   color: inherit;
   background: transparent;
   font: inherit;
-  border: none;
-  padding: 5px 8px;
+  border: 0;
+  padding: 3px 7px;
   text-align: left;
 }
-.menubar button:hover,
-.menubar button[aria-expanded="true"],
+.menubar button:is(:hover, :focus-visible, [aria-expanded="true"]):enabled,
 .zone button:hover {
   background: var(--blocked);
 }
-.menubar .field-select {
-  max-width: 190px;
+.menubar button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
-.file {
+.menu-root,
+.menu-row {
   position: relative;
+}
+.menu-root > button {
+  height: 22px;
 }
 .dropdown {
   position: absolute;
-  display: grid;
   top: 100%;
-  width: 220px;
+  left: -2px;
+  z-index: 1;
+  width: max-content;
+  box-sizing: border-box;
+  min-width: 120px;
   background: var(--bg-panel);
   border: 1px solid var(--border);
-  padding: 4px;
-  box-shadow: 0 4px 12px #0003;
-  border-radius: var(--radius-sm);
+  box-shadow: 0 4px 12px #0004;
+}
+.dropdown[aria-label="File"] {
+  min-width: 231px;
+}
+.dropdown[aria-label="File"] button span:last-child {
+  padding-right: 12px;
+}
+.dropdown[aria-label="Options"] {
+  min-width: 175px;
+}
+.dropdown[aria-label="Bidding"] {
+  min-width: 215px;
+}
+.dropdown[aria-label="Alliance"] {
+  min-width: 130px;
+}
+.dropdown .submenu {
+  top: -1px;
+  left: calc(100% - 1px);
+  max-height: calc(100vh - 120px);
+  overflow: auto;
+  max-width: 45vw;
+}
+.dropdown hr {
+  margin: 0 4px;
+  height: 1px;
+  border: none;
+  background: var(--border);
+}
+.dropdown button {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  gap: 5px;
+  align-items: center;
+  width: 100%;
+  min-height: 24px;
+  padding: 2px 6px;
+}
+.dropdown button span:first-child {
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+}
+.dropdown button span:nth-child(2) {
+  overflow-wrap: anywhere;
+}
+.dropdown button span:last-child {
+  margin-left: 8px;
+  padding-right: 3px;
+}
+.dropdown .menu-check {
+  width: 12px;
+  height: 12px;
+  line-height: 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  font-weight: bold;
+}
+.raid-dialog > .raid-box {
+  margin-top: 18px;
+  height: 50vh;
+}
+.settings-hub {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 15px;
 }
 .raid-box {
   display: flex;
@@ -238,9 +314,6 @@ input[type="checkbox"] {
 @media (max-width: 850px) {
   .nav-tabs button {
     padding: 0.35rem 0.42rem;
-  }
-  .menubar button {
-    padding: 4px 5px;
   }
   .raid-box .btn {
     padding: 0.25rem 0.45rem;
@@ -455,4 +528,37 @@ input[type="checkbox"] {
   .panes .data-table {
     min-width: 660px;
   }
+}
+
+.file-list {
+  height: min(48vh, 380px);
+  overflow: auto;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+}
+.file-list button {
+  display: block;
+  width: 100%;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  background: transparent;
+  border: 0;
+  padding: 5px 8px;
+  text-align: left;
+}
+.file-list button:hover,
+.file-list button.selected {
+  background: var(--blocked);
+}
+.picker-input {
+  background: var(--bg-input);
+  color: inherit;
+  border: 1px solid var(--border);
+  padding: 5px;
+  font: inherit;
+}
+
+.raid-dialog .raid-grid table[aria-label="Ignored drops"] th:nth-child(3) {
+  width: 30%;
 }

@@ -55,7 +55,7 @@ Run `pnpm install --frozen-lockfile`, `pnpm run check` and `pnpm test` for the U
 
 ## Tab comparison
 
-Compare the two apps in dark mode at 960 × 800 using separate copies of the same Python save. The Windows comparison used a 25-player roster with three attendance snapshots, three pending drops, two active auctions, two awards and four kills. The Rust app adds a persistent status bar and exposes settings directly along the top.
+Compare the two apps in dark mode at 960 × 800 using separate copies of the same Python save. The Windows comparison used a 25-player roster with three attendance snapshots, three pending drops, two active auctions, two awards and four kills. The Rust app adds a persistent status bar and keeps the Qt menus across the top. The footer’s **Settings…** button opens additional settings.
 
 - Bidding and Attendance Logs keep the three vertically stacked tables, draggable dividers and actions on the right. Double-click a divider to reset the proportions. Bidding colors active rows by remaining time and shows completion times in history.
 - Population Rolls keeps the roster beside the adjustments. The preview includes zero-count alliances, the total and each roll range. Raid Overview uses three columns at the default width and shows empty classes. Player names initially sort in ascending order.
@@ -64,11 +64,11 @@ Compare the two apps in dark mode at 960 × 800 using separate copies of the sam
 
 ## Desktop checks
 
-Run `pnpm tauri dev` with `NINJALOOTER_HOME` pointing to a writable test directory. The native app reads `state-v2.json` first and falls back to `state.json` only if the native save is absent. On a load error it pauses monitoring. Use **File → Load raid** to select `state-v2.previous.json` or another valid snapshot. Loading or clearing a corrupt native file preserves the unreadable bytes in a separate file.
+Run `pnpm tauri dev` with `NINJALOOTER_HOME` pointing to a writable test directory. The native app reads `state-v2.json` first and falls back to `state.json` only if the native save is absent. On a load error it pauses monitoring. Use **File → Load State** to select `state-v2.previous.json` or another valid snapshot. Loading or clearing a corrupt native file preserves the unreadable bytes in a separate file.
 
 The [runtime tests](../crates/runtime/tests/portable.rs) cover file changes, timer thresholds, legacy formats, imports, edits, saved filters and workbook contents. The [Python-generated save](../ninjalooter/tests/fixtures/python_state.json) uses fixed IDs for comparison. The [React tests](../src/App.test.tsx) cover table sorting, zero winners, population and overview behavior, tab migration, kill timer expansion, Logs and Changelog.
 
-For a manual check, select a directory containing a copy of the fixture lines in `eqlog_Test_P1999Green.txt`. Disable expiry for historical kills by setting the timer lifetime to zero in Options. Use File → Replay attendance log, scan and select Full raid. Check Bill's award at 15 DKP. For live monitoring, start with an empty file and append lines after the character appears in the footer. A live auction starts when the operator clicks DKP Bid or Roll. Start, reminder and completion copy text for the operator to paste into EQ. Replay recognizes the standard announcement formats. Custom templates can change how an old log is interpreted.
+For a manual check, select a directory containing a copy of the fixture lines in `eqlog_Test_P1999Green.txt`. Disable expiry for historical kills by setting the timer lifetime to zero in Settings → Options. Use File → Replay Attendance Log, scan and select Full raid. Check Bill's award at 15 DKP. For live monitoring, start with an empty file and append lines after the character appears in the footer. A live auction starts when the operator clicks DKP Bid or Roll. Start, reminder and completion copy text for the operator to paste into EQ. Replay recognizes the standard announcement formats. Custom templates can change how an old log is interpreted.
 
 | Workflow | What to verify before switching |
 | --- | --- |
@@ -90,7 +90,13 @@ For a manual check, select a directory containing a copy of the fixture lines in
 - [Local data loss](https://github.com/eq-p99-tools/p99-login-proxy/commit/ecd6414f5e6bc139a6114bf3b6773ebde01ffcb6) led to atomic saves and backups. Keep NinjaLooter's existing batched atomic writes. A corrupt load or failed migration must leave the last good file available. Distinguish an explicit clear from an empty load after an error.
 - [Release parsing](https://github.com/eq-p99-tools/p99-login-proxy/commit/c8ee2848b5bec4a99bbabfd703c53db6657ecd34) and [Windows file locks](https://github.com/eq-p99-tools/p99-login-proxy/commit/ebafb73d16463b39e7f0165c28f49e1d60ff4541) affected upgrades. Test existing `rc1` tags as well as `rc.N`, skip malformed entries, verify the exact artifact before replacement and retain a rollback copy. See the proxy's [release workflow changes](https://github.com/eq-p99-tools/p99-login-proxy/pull/34).
 
+### Menus
+
+Check the four top-level menus, all three Bidding submenus and the tray against `ninjalooter/ui/menu_bar.py` and `ninjalooter/ui/window.py`. Keep the labels, order, shortcuts, separators and disabled states. **Options → Use Native File Dialogs** selects the system file chooser. The themed picker is the default. File actions specific to the Rust port, such as **Save a copy…**, live under **Settings…** in the footer. Ctrl+S still saves a copy.
+
 ## Release contract
+
+Keep one cumulative changelog per release in `docs/releases/X.Y.Z.md`. Start with the changes since the last stable release. For each RC, add user-facing changes and correct obsolete details in that same file. Keep both headings and the full set of notes so any candidate can stand alone. After the shared draft job, the caller reads this file from the validated commit and appends that candidate's source and build links. Changes to draft text on GitHub should be copied back to this file before the next tag.
 
 [The release caller](../.github/workflows/release.yml) delegates validation and draft creation to the pinned shared workflows. Rust tags use `vX.Y.Z` or `vX.Y.Z-rc.N` with major version 2 or higher. The workspace version must match the tag without the leading v. The remote source branch is rust while the default branch is master or rust, then main after that transition. Coordinate tags, branch changes and publication with Adam.
 

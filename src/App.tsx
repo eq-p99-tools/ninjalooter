@@ -6,7 +6,9 @@ import { AppProviders } from "./app/AppProviders";
 import { ThemeModeSchema } from "./ipc/schemas";
 import { Button } from "./components";
 import { LogsPanel } from "./features/logs";
-import { Bidding } from "./Bidding";
+import { MenuBar } from "./MenuBar";
+import { FilePicker, type PickKind, needsPicker } from "./FilePicker";
+import { Bidding, Pending } from "./Bidding";
 import { Attendance } from "./Attendance";
 import { Population, Overview, Timers } from "./Rosters";
 import { Settings, type Page } from "./Settings";
@@ -29,12 +31,14 @@ type News = {
   notes: { tag: string; body: string }[];
   update: { tag: string } | null;
 };
-type Dialog = Page | "Replay" | "Clear" | "Install" | "Installed";
+type Dialog =
+  Page | "Ignored" | "Settings" | "Replay" | "Clear" | "Install" | "Installed";
 export function App() {
   const [data, set] = useState<Snapshot>();
   const revision = useRef<number | null>(null);
   const [dialog, open] = useState<Dialog>();
-  const [menu, drop] = useState(false);
+  const [picker, pick] = useState<PickKind>();
+  const nativeDialogs = data?.options["theme.native_file_dialogs"] ?? "true";
   const [failure, fail] = useState("");
   const [alert, notify] = useState("");
   const [monitor, warning] = useState("");
@@ -103,14 +107,21 @@ export function App() {
     };
   }, [notice, updates, refresh]);
   const file = useCallback(
-    async (kind: string) => {
-      drop(false);
+    async (kind: string, pathOverride?: string) => {
+      if (!pathOverride && !yes(nativeDialogs) && needsPicker(kind)) {
+        pick(kind);
+        return;
+      }
+      pick(undefined);
       try {
         if (kind === "quit") {
           await invoke("exit_app");
           return;
         }
-        const path = await invoke<string | null>("file_action", { kind });
+        const path = await invoke<string | null>("file_action", {
+          kind,
+          path: pathOverride,
+        });
         if (!path) return;
         if (kind === "directory")
           await invoke("configure", { changes: { logdir: path } });
@@ -120,12 +131,17 @@ export function App() {
         error(e);
       }
     },
-    [error, notice, refresh],
+    [error, notice, refresh, nativeDialogs],
   );
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if (e.key === "Escape") drop(false);
-      if (dialog || !(e.ctrlKey || e.metaKey)) return;
+      if (
+        dialog ||
+        picker ||
+        document.querySelector("dialog[open]") ||
+        !(e.ctrlKey || e.metaKey)
+      )
+        return;
       const kind: Record<string, string> = {
         p: "eqdkp",
         l: "load",
@@ -140,7 +156,7 @@ export function App() {
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [dialog, data?.options.allow_excel_export, file]);
+  }, [dialog, picker, data?.options.allow_excel_export, file]);
   if (!data) return <p className="empty-line">{failure || "Loading raid…"}</p>;
   const { options, log, version, raid } = data;
   const tab = tabId(data.view.tab);
@@ -181,7 +197,6 @@ export function App() {
     open(undefined);
   };
   const modal = (name: Dialog) => {
-    drop(false);
     fail("");
     open(name);
   };
@@ -272,18 +287,6 @@ export function App() {
     </div>
   );
   const activeDialog = document.querySelector("dialog[open]");
-  const fileItems: Record<string, string> = {
-    directory: "Choose EQ log directory…",
-    load: "Load raid…",
-    save: "Save a copy…",
-    replay: "Replay attendance log…",
-    eqdkp: "Export to EQDKPlus…",
-    ...(yes(options.allow_excel_export) ? { excel: "Export to Excel…" } : {}),
-    sheet: "Refresh item rules",
-    clear: "Clear raid…",
-    updates: "Check for updates",
-    quit: "Quit",
-  };
   const pages: Page[] = [
     "Options",
     "Bidding",
@@ -298,52 +301,7 @@ export function App() {
     >
       <RaidContext.Provider value={controller}>
         <div className="app-shell">
-          <header className="line menubar">
-            <div
-              className="file"
-              onBlur={(e) => {
-                if (!e.currentTarget.contains(e.relatedTarget)) drop(false);
-              }}
-            >
-              <button aria-expanded={menu} onClick={() => drop(!menu)}>
-                File ▾
-              </button>
-              {menu && (
-                <div className="dropdown">
-                  {Object.entries(fileItems).map(([kind, label]) => (
-                    <button
-                      key={kind}
-                      onClick={() => {
-                        drop(false);
-                        if (kind === "replay") modal("Replay");
-                        else if (kind === "clear") modal("Clear");
-                        else if (kind === "updates") void updates(true);
-                        else void file(kind);
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            {pages.map((page) => (
-              <button key={page} onClick={() => modal(page)}>
-                {page === "Bidding" ? "Bid settings" : page}
-              </button>
-            ))}
-            <span className="fill" />
-            <select
-              className="field-select"
-              aria-label="Active alliance"
-              value={options.default_alliance}
-              onChange={(e) => config({ default_alliance: e.target.value })}
-            >
-              {data.alliances.map((a) => (
-                <option key={a.name}>{a.name}</option>
-              ))}
-            </select>
-          </header>
+          <MenuBar file={(kind) => void file(kind)} modal={modal} />
           <nav className="nav-tabs" aria-label="Raid tools">
             {Object.entries(tabs).map(([id, label]) => (
               <button
@@ -391,6 +349,9 @@ export function App() {
                   "raid tick",
                 )}
               </span>
+              <Button variant="secondary" onClick={() => modal("Settings")}>
+                Settings…
+              </Button>
               {update ? (
                 <Button onClick={() => view({ tab: 6 })}>
                   {update.tag} available
@@ -410,7 +371,71 @@ export function App() {
               {alert}
             </button>
           )}
-          {dialog === "Clear" ? (
+          {picker && (
+            <FilePicker
+              kind={picker}
+              close={() => pick(undefined)}
+              choose={(path) => void file(picker, path)}
+            />
+          )}
+          {dialog === "Ignored" ? (
+            <Modal
+              title="Ignored Auctions (Double Click to Restore)"
+              close={close}
+            >
+              <Pending ignored />
+            </Modal>
+          ) : dialog === "Settings" ? (
+            <Modal title="Settings" close={close}>
+              <div className="settings-hub">
+                {pages.map((page) => (
+                  <Button
+                    key={page}
+                    variant="secondary"
+                    onClick={() => modal(page)}
+                  >
+                    {page === "Bidding" ? "Bid settings" : page}
+                  </Button>
+                ))}
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    void file("save");
+                  }}
+                >
+                  Save a copy… (Ctrl+S)
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    void file("sheet");
+                  }}
+                >
+                  Refresh item rules
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    void updates(true);
+                  }}
+                >
+                  Check for updates
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    close();
+                    void invoke("hide_to_tray").catch(error);
+                  }}
+                >
+                  Hide to tray
+                </Button>
+              </div>
+            </Modal>
+          ) : dialog === "Clear" ? (
             <Confirm
               title="Clear raid"
               close={close}

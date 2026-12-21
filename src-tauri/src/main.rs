@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod picker;
+
 use anyhow::{ensure, Context, Result};
 use ninjalooter_runtime::{
     actions::Action,
@@ -19,7 +21,7 @@ use std::{
     time::Duration,
 };
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::TrayIconBuilder,
     AppHandle, Emitter, Manager, State,
 };
@@ -134,6 +136,9 @@ async fn configure(state: State<'_, Desktop>, app: AppHandle, changes: Options) 
         if let Some(w) = app.get_webview_window("main") {
             w.set_always_on_top(top)?;
         }
+        if let Some(item) = app.try_state::<CheckMenuItem<tauri::Wry>>() {
+            item.set_checked(top)?;
+        }
         if refresh {
             sheet(d).context("Settings saved, could not refresh item rules")?;
         }
@@ -186,30 +191,44 @@ fn cancel_import(state: State<Desktop>) {
     }
 }
 #[tauri::command]
-async fn file_action(state: State<'_, Desktop>, kind: String) -> Reply<Option<String>> {
+async fn file_action(
+    state: State<'_, Desktop>,
+    kind: String,
+    path: Option<PathBuf>,
+) -> Reply<Option<String>> {
     background(state, move |d| {
         let dir = d.lock().directory();
         let root = d.lock().root.clone();
+        if let Some(p) = &path {
+            ensure!(
+                !d.lock().config.enabled("theme.native_file_dialogs"),
+                "Use the native picker"
+            );
+            picker::validate(&kind, p)?;
+        }
         let dialog = rfd::FileDialog::new();
         match kind.as_str() {
             "directory" => {
-                return Ok(dialog
-                    .set_directory(dir)
-                    .pick_folder()
+                return Ok(path
+                    .or_else(|| dialog.set_directory(dir).pick_folder())
                     .map(|p| p.display().to_string()))
             }
             "sound" => {
-                return Ok(dialog
-                    .add_filter("Alert audio", &["wav", "mp3"])
-                    .pick_file()
+                return Ok(path
+                    .or_else(|| {
+                        dialog
+                            .add_filter("Alert audio", &["wav", "mp3"])
+                            .pick_file()
+                    })
                     .map(|p| p.display().to_string()))
             }
             "load" => {
-                if let Some(p) = dialog
-                    .set_directory(root)
-                    .add_filter("Raid save", &["json"])
-                    .pick_file()
-                {
+                if let Some(p) = path.or_else(|| {
+                    dialog
+                        .set_directory(root)
+                        .add_filter("Raid save", &["json"])
+                        .pick_file()
+                }) {
                     d.lock().load(&p)?;
                 } else {
                     return Ok(None);
@@ -218,16 +237,26 @@ async fn file_action(state: State<'_, Desktop>, kind: String) -> Reply<Option<St
             "clear" => d.lock().clear()?,
             "sheet" => sheet(d)?,
             "save" | "eqdkp" | "excel" => {
-                let ext = if kind == "save" { "json" } else { "xlsx" };
-                let name = format!(
-                    "NinjaLooter-{kind}-{}.{ext}",
-                    ninjalooter_runtime::now().strftime("%Y%m%d-%H%M%S")
-                );
-                if let Some(path) = dialog
-                    .add_filter("Export", &[ext])
-                    .set_file_name(name)
-                    .save_file()
-                {
+                let ext = picker::extension(&kind);
+                let chosen = if let Some(p) = path {
+                    if p.try_exists()?
+                        && rfd::MessageDialog::new()
+                            .set_title("Replace existing file?")
+                            .set_description(format!("Replace {}?", p.display()))
+                            .set_buttons(rfd::MessageButtons::YesNo)
+                            .show()
+                            != rfd::MessageDialogResult::Yes
+                    {
+                        return Ok(None);
+                    }
+                    Some(p)
+                } else {
+                    dialog
+                        .add_filter("Export", &[ext])
+                        .set_file_name(picker::suggestion(&kind))
+                        .save_file()
+                };
+                if let Some(path) = chosen {
                     let (save, cfg) = {
                         let s = d.lock();
                         ensure!(s.load_error.is_none(), "Recording paused");
@@ -307,13 +336,35 @@ fn quit(app: &AppHandle) {
 fn exit_app(app: AppHandle) {
     quit(&app);
 }
+#[tauri::command]
+fn hide_to_tray(app: AppHandle) -> Reply<()> {
+    if app.try_state::<CheckMenuItem<tauri::Wry>>().is_none() {
+        return Err("Tray unavailable".into());
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        w.hide().map_err(|e| e.to_string())?
+    }
+    Ok(())
+}
 fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show NinjaLooter", true, None::<&str>)?;
-    let hide = MenuItem::with_id(app, "hide", "Hide to tray", true, None::<&str>)?;
-    let top = MenuItem::with_id(app, "top", "Toggle always on top", true, None::<&str>)?;
-    let update = MenuItem::with_id(app, "update", "Check for updates", true, None::<&str>)?;
+    let initial = app
+        .state::<Desktop>()
+        .lock()
+        .config
+        .enabled("always_on_top");
+    let top = CheckMenuItem::with_id(app, "top", "Always On Top", true, initial, None::<&str>)?;
+    let update = MenuItem::with_id(app, "update", "Check for Updates", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &hide, &top, &update, &exit])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &top,
+            &PredefinedMenuItem::separator(app)?,
+            &update,
+            &PredefinedMenuItem::separator(app)?,
+            &exit,
+        ],
+    )?;
     let mut tray = TrayIconBuilder::new()
         .menu(&menu)
         .show_menu_on_left_click(false);
@@ -321,7 +372,6 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.on_menu_event(|app, event| match event.id.as_ref() {
-        "show" => focus(app),
         "top" => {
             let d = app.state::<Desktop>();
             let value = !d.lock().config.enabled("always_on_top");
@@ -332,11 +382,8 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
                 if let Some(w) = app.get_webview_window("main") {
                     let _ = d.report(w.set_always_on_top(value).map_err(Into::into));
                 }
-            }
-        }
-        "hide" => {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.hide();
+            } else if let Some(item) = app.try_state::<CheckMenuItem<tauri::Wry>>() {
+                let _ = item.set_checked(!value);
             }
         }
         "quit" => quit(app),
@@ -359,6 +406,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         }
     })
     .build(app)?;
+    app.manage(top);
     Ok(())
 }
 fn audio(alert: &Alert, path: &str, root: &std::path::Path) -> Result<Vec<u8>> {
@@ -514,6 +562,8 @@ fn main() {
             import_log,
             cancel_import,
             file_action,
+            picker::browse_directory,
+            hide_to_tray,
             wiki,
             history,
             install,

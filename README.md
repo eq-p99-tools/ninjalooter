@@ -16,9 +16,8 @@ pnpm tauri dev
 ```
 
 For a standalone Windows build, run `pnpm tauri build --no-bundle` and open
-`target/release/ninjalooter.exe`. Use a writable folder. Choose **File → Choose
-EQ log directory** and enable logging in EQ with `/log on`. Live monitoring
-begins at the end of the latest EQ log. Use **File → Replay attendance log**
+`target/release/ninjalooter.exe`. Use a writable folder. Choose **File → Configure Log Directory** and enable logging in EQ with `/log on`. Live monitoring
+begins at the end of the latest EQ log. Use **File → Replay Attendance Log**
 to import earlier lines. Replaying the same time range twice can duplicate data.
 
 Windows and Linux portable builds keep data beside the executable or AppImage.
@@ -27,6 +26,10 @@ On macOS the default is `~/Library/Application Support/NinjaLooter`.
 `ninjalooter.ini` and `state.json` can be used to migrate. The new app saves
 to `state-v2.json` and leaves the Python save in place. Settings are shared
 when both apps use the same folder.
+
+The menu bar follows the Qt version. Use **Bidding → Alliance** to change or
+edit alliances. The **Settings…** button in the footer opens additional
+settings, including the theme list, item rules, messages and alert sounds.
 
 See [the port notes](docs/rust-port.md) for behavior changes, tests and packaging.
 

@@ -37,6 +37,13 @@ jobs:
         with:
           node-version: "22"
           package-manager-cache: false
+      - name: Check the cumulative changelog
+        env:
+          VERSION: ${{ needs.validate-tag.outputs.version }}
+        run: |
+          notes="docs/releases/${VERSION%%-*}.md"
+          grep -Fxq '## Features' "$notes"
+          grep -Fxq '## Bugfixes / Minor Changes' "$notes"
       - name: Linux build dependencies
         run: |
           sudo apt-get update
@@ -339,3 +346,50 @@ jobs:
       attestations: write
     with:
       app: ninjalooter
+
+  release-notes:
+    needs: [validate-tag, draft]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # Fetch only the Markdown at the validated commit. No checkout or execution of repository code.
+      - name: Apply the full changelog to this unpublished draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.validate-tag.outputs.source }}
+          VERSION: ${{ needs.validate-tag.outputs.version }}
+        shell: python
+        run: |
+          import json, os, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          source = os.environ["SOURCE"]
+          tag = os.environ["GITHUB_REF_NAME"]
+          version = os.environ["VERSION"].split("-")[0]
+          base = f"https://github.com/{repo}"
+          build = f"{base}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
+
+          def api(path, *args, payload=None):
+              return subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/{path}", *args],
+                  input=payload, encoding="utf-8", timeout=60,
+              )
+
+          notes = api(f"contents/docs/releases/{version}.md?ref={source}",
+                      "-H", "Accept: application/vnd.github.raw+json").strip()
+          body = f"{notes}\n\n[Source]({base}/tree/{source}) · [Build and provenance]({build})"
+          releases = json.loads(api("releases?per_page=100"))
+          draft, = [r for r in releases if r["tag_name"] == tag and r["draft"] and
+                    r["target_commitish"] == source]
+          path = f"releases/{draft['id']}"
+          # Omitting tag_name on an edit can detach a draft from its existing tag.
+          payload = json.dumps({"body": body, "tag_name": tag})
+          updated = json.loads(api(path, "--method", "PATCH", "--input", "-", payload=payload))
+          for key in ("tag_name", "target_commitish", "draft", "prerelease", "name"):
+              if updated[key] != draft[key]:
+                  raise SystemExit(f"Unexpected change to {key}")
+          if updated["body"] != body:
+              raise SystemExit("Changelog mismatch")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print(f"Verified [draft {tag}]({updated['html_url']}) with cumulative release notes.", file=out)

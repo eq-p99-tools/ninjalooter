@@ -45,7 +45,7 @@ grats_message_roll = "Gratss {player} on [{item}] with {roll} / {target}!"
 [theme]
 mode = system
 dark_mode = true
-native_file_dialogs = true
+native_file_dialogs = false
 [alerts]
 text_enabled = true
 audio_enabled = true

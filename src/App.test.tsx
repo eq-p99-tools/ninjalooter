@@ -57,7 +57,7 @@ function fixture(): Snapshot {
   };
   return {
     revision: 1,
-    version: "2.0.0-rc.1",
+    version: "2.0.0-rc.2",
     time,
     log: null,
     error: null,
@@ -103,6 +103,22 @@ function mount(data: Snapshot) {
           update: null,
         };
       if (cmd === "get_recent_logs") return { lines: [], file_path: null };
+      if (cmd === "browse_directory")
+        return {
+          folder: "/raid",
+          up: "/",
+          home: "/raid",
+          separator: "/",
+          rows: [
+            [false, "Logs"],
+            [true, "state.json"],
+          ],
+          suggestion: "",
+        };
+      if (cmd === "file_action") {
+        calls.push(args);
+        return null;
+      }
       if (cmd === "act") {
         calls.push(args.action as object);
         return null;
@@ -259,4 +275,142 @@ it("shows drop restrictions, tradability and the active announcement channel", a
   expect((channel as HTMLSelectElement).value).toBe("gu");
   fireEvent.change(channel, { target: { value: "auc" } });
   await waitFor(() => expect(data.options.primary_bid_channel).toBe("auc"));
+});
+
+const menuItem = (name: string) => screen.getByRole("menuitem", { name });
+const menuLabels = (name: string) =>
+  Array.from(
+    screen.getByRole("menu", { name }).children,
+    (el) => el.querySelector("button")?.getAttribute("aria-label") ?? "-",
+  );
+it("matches Qt menu order, separators, actions and keyboard shortcuts", async () => {
+  const data = fixture();
+  data.options["theme.native_file_dialogs"] = "true";
+  const calls = mount(data);
+  const bar = await screen.findByRole("menubar");
+  expect(
+    within(bar)
+      .getAllByRole("menuitem")
+      .map((b) => b.getAttribute("aria-label")),
+  ).toEqual(["File", "Options", "Bidding", "Alerts"]);
+  fireEvent.click(menuItem("File"));
+  expect(menuLabels("File")).toEqual([
+    "Configure Log Directory",
+    "-",
+    "Export to Excel",
+    "Export to EQDKPlus",
+    "-",
+    "Load State",
+    "Replay Attendance Log",
+    "Clear Data",
+    "-",
+    "Quit",
+  ]);
+  expect(menuItem("Export to Excel").hasAttribute("disabled")).toBe(true);
+  expect(
+    within(bar)
+      .getAllByText(/^Ctrl\+/)
+      .map((b) => b.textContent),
+  ).toEqual(["Ctrl+E", "Ctrl+P", "Ctrl+L", "Ctrl+W"]);
+  fireEvent.keyDown(window, { key: "p", ctrlKey: true });
+  await waitFor(() => expect(calls[0]).toMatchObject({ kind: "eqdkp" }));
+  fireEvent.click(menuItem("Options"));
+  expect(menuLabels("Options")).toEqual([
+    "Always On Top",
+    "Auto-Switch Characters",
+    "Confirm Exit",
+    "Dark Mode",
+    "Use Native File Dialogs",
+    "Export in Eastern Time",
+  ]);
+  fireEvent.click(
+    screen.getByRole("menuitemcheckbox", { name: "Always On Top" }),
+  );
+  await waitFor(() => expect(data.options.always_on_top).toBe("true"));
+  fireEvent.keyDown(window, { altKey: true, key: "l" });
+  expect(menuLabels("Alerts")).toEqual(["Audio Alerts", "Text Alerts"]);
+  fireEvent.click(
+    screen.getByRole("menuitemcheckbox", { name: "Text Alerts" }),
+  );
+  await waitFor(() => expect(data.options["alerts.text_enabled"]).toBe("true"));
+});
+it("navigates Qt Bidding submenus, updates channels and restores the checked alliance", async () => {
+  const data = fixture();
+  data.alliances.push({ name: "Castle", guilds: ["Castle"] });
+  mount(data);
+  await screen.findByRole("menubar");
+  fireEvent.keyDown(window, { altKey: true, key: "b" });
+  expect(menuLabels("Bidding")).toEqual([
+    "Show Ignored Items...",
+    "-",
+    "Alliance",
+    "Drop Channels",
+    "Bid Channels",
+    "Restrict Bids to Alliance",
+    "Restrict Export to Alliance",
+    "Ignore Droppable Items",
+    "Tick Before Loot (Quake Mode)",
+    "Use Cached Player Data",
+  ]);
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(menuItem("Alliance"));
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+  expect(menuLabels("Alliance")).toEqual([
+    "Kingdom",
+    "Castle",
+    "-",
+    "Edit Alliances...",
+  ]);
+  expect(
+    screen.getByRole("menuitemradio", { checked: true }).textContent,
+  ).toContain("Kingdom");
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Castle" }));
+  await waitFor(() => expect(data.options.default_alliance).toBe("Castle"));
+  fireEvent.click(menuItem("Bidding"));
+  fireEvent.mouseEnter(menuItem("Bid Channels"));
+  expect(menuLabels("Bid Channels")).toEqual([
+    "say",
+    "ooc",
+    "auc",
+    "shout",
+    "gu",
+    "tell",
+  ]);
+  fireEvent.mouseEnter(menuItem("Drop Channels"));
+  expect(menuLabels("Drop Channels")).toEqual([
+    "say",
+    "ooc",
+    "auc",
+    "shout",
+    "gu",
+  ]);
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "auc" }));
+  await waitFor(() => expect(data.options.drop_channels).toBe("say,ooc,auc"));
+});
+it("loads a selected raid through the themed picker when native dialogs are off", async () => {
+  const data = fixture();
+  data.options["theme.native_file_dialogs"] = "false";
+  const calls = mount(data);
+  const proto = HTMLDialogElement.prototype;
+  const original = proto.showModal;
+  const close = proto.close;
+  proto.showModal = function () {
+    this.open = true;
+  };
+  proto.close = function () {
+    this.open = false;
+  };
+  try {
+    await screen.findByRole("menubar");
+    fireEvent.keyDown(window, { key: "l", ctrlKey: true });
+    fireEvent.click(await screen.findByText("state.json"));
+    fireEvent.click(button("Open"));
+    await waitFor(() =>
+      expect(calls).toEqual([{ kind: "load", path: "/raid/state.json" }]),
+    );
+  } finally {
+    cleanup();
+    proto.showModal = original;
+    proto.close = close;
+  }
 });
