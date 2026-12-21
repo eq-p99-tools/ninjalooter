@@ -1,0 +1,88 @@
+{
+  "PENDING_AUCTIONS": [],
+  "IGNORED_AUCTIONS": [],
+  "ACTIVE_AUCTIONS": {},
+  "HISTORICAL_AUCTIONS": {
+    "synthetic-auction-id": {
+      "json_type": "DKPAuction",
+      "item": {
+        "json_type": "ItemDrop",
+        "name": "Blade of Carnage",
+        "reporter": "Peter",
+        "timestamp": "Sun Aug 16 22:50:00 2020",
+        "uuid": "synthetic-drop-id",
+        "min_dkp_override": 10
+      },
+      "start_time": "2020-08-16T22:51:00",
+      "alliance": "",
+      "bids": {
+        "15": "Bill"
+      },
+      "min_dkp": 10,
+      "end_time": "2020-08-16T22:55:00",
+      "uuid": "synthetic-auction-id"
+    }
+  },
+  "LAST_WHO_SNAPSHOT": {
+    "Bill": {
+      "json_type": "Player",
+      "name": "Bill",
+      "pclass": "Warrior",
+      "level": 50,
+      "guild": "Kingdom"
+    }
+  },
+  "PLAYER_DB": {
+    "Bill": {
+      "json_type": "Player",
+      "name": "Bill",
+      "pclass": "Warrior",
+      "level": 50,
+      "guild": "Kingdom"
+    }
+  },
+  "ATTENDANCE_LOGS": [
+    {
+      "json_type": "WhoLog",
+      "time": "2020-08-16T22:46:32",
+      "log": {
+        "Bill": {
+          "json_type": "Player",
+          "name": "Bill",
+          "pclass": "Warrior",
+          "level": 50,
+          "guild": "Kingdom"
+        }
+      },
+      "raidtick": true,
+      "tick_name": null,
+      "zone": "Plane of Sky"
+    }
+  ],
+  "KILL_TIMERS": [
+    {
+      "json_type": "KillTimer",
+      "time": "Sun Aug 16 22:48:01 2020",
+      "name": "Eye of Veeshan",
+      "zone": "Plane of Sky"
+    }
+  ],
+  "CREDITT_LOG": [
+    {
+      "json_type": "CredittLog",
+      "time": "Sun Aug 16 22:47:00 2020",
+      "user": "Bill",
+      "message": "creditt Bill 10 for tanking",
+      "raw_message": "[Sun Aug 16 22:47:00 2020] Bill -> Toald: creditt Bill 10 for tanking",
+      "applied": false
+    }
+  ],
+  "GRATSS_LOG": [],
+  "CREDITT_SASH_POS": 400,
+  "GRATSS_SASH_POS": 150,
+  "ACTIVE_SASH_POS": 215,
+  "HISTORICAL_SASH_POS": 215,
+  "RAID_OVERVIEW_GUILDS_ENABLED_CACHE": {},
+  "KILL_TIMER_SECTIONS_EXPANDED_CACHE": {},
+  "TAB_SELECTION": 0
+}

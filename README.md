@@ -1,13 +1,41 @@
 NinjaLooter Raid Manager for EQ
 ===============================
 
-Designed to handle looting for Plane of Sky with the Federation,
-but should work in many other cases.
+The `rust` branch contains the Tauri 2 desktop app. It reads EverQuest logs,
+tracks attendance, auctions and kill times, and exports raid data to EQDKPlus
+or Excel. Python is only needed to run the legacy app and its reference tests.
+
+## Running the Rust app
+
+With stable Rust, the native Tauri 2 build prerequisites, Node 22 or newer
+and pnpm 11 installed, run these commands from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm tauri dev
+```
+
+For a standalone Windows build, run `pnpm tauri build --no-bundle` and open
+`target/release/ninjalooter.exe`. Use a writable folder. Choose **File → Choose
+EQ log directory** and enable logging in EQ with `/log on`. Live monitoring
+begins at the end of the latest EQ log. Use **File → Replay attendance log**
+to import earlier lines. Replaying the same time range twice can duplicate data.
+
+Windows and Linux portable builds keep data beside the executable or AppImage.
+On macOS the default is `~/Library/Application Support/NinjaLooter`.
+`NINJALOOTER_HOME` overrides the data directory for testing. A copied
+`ninjalooter.ini` and `state.json` can be used to migrate. The new app saves
+to `state-v2.json` and leaves the Python save in place. Settings are shared
+when both apps use the same folder.
+
+See [the port notes](docs/rust-port.md) for behavior changes, tests and packaging.
+
+## Python reference app
 
 Copy `ninjalooter.ini.example` to `ninjalooter.ini` and configure
 your log path, run `pip install -e .`, and you should be good to go!
 
-It will handle:
+The following screenshots show the Python interface.
 
 Bidding
 -------
@@ -25,16 +53,16 @@ Time of Death Tracking
 ----------------------
 ![Time of Death Tracking](ninjalooter_tod_tracking_tab.png)
 
-Testing
-=======
+Python tests
+------------
 
 Install `tox`
 
-Run: `tox -e [pep8,pylint,coverage]`
+Run `tox -e lint,coverage`.
 
-Building
-========
+Python build
+------------
 
 Install `pyinstaller`
 
-Run: `pyinstaller --onefile ninjalooter_py.spec`
+Run `pyinstaller --onefile ninjalooter_py.spec`.

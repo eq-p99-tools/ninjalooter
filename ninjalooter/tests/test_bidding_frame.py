@@ -1,5 +1,6 @@
 import datetime
 import os
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -36,6 +37,11 @@ class TestActiveAuctionOrder(base.NLTestBase):
     def setUp(self):
         super().setUp()
         now = datetime.datetime(2026, 10, 27, 23, 0, 0)
+        # Freeze only the model's clock. The first two timers must actually
+        # display zero while the last is still running, regardless of test date.
+        clock = mock.patch("ninjalooter.models.datetime", wraps=datetime)
+        clock.start().datetime.now.return_value = now
+        self.addCleanup(clock.stop)
         expired = now - datetime.timedelta(seconds=config.MIN_BID_TIME + 30)
         just_expired = now - datetime.timedelta(seconds=config.MIN_BID_TIME)
         running = now - datetime.timedelta(seconds=10)
@@ -56,6 +62,9 @@ class TestActiveAuctionOrder(base.NLTestBase):
         self.view.set_objects([self.late, self.early, self.mid])
 
     def test_equal_zero_times_stay_in_start_order(self):
+        self.assertEqual(["0s", "0s", "2m21s"], [
+            a.time_remaining_ui() for a in (self.early, self.mid, self.late)
+        ])
         self.assertEqual(["Early", "Mid", "Late"], _visual_names(self.view))
 
     def test_countdown_and_bid_refresh_do_not_reorder(self):

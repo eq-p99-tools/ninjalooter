@@ -1168,8 +1168,8 @@ class RandomAuction(Auction):
         self.number = number or get_next_number()
 
     def add(self, number: int, player: str) -> bool:
-        if not number:
-            # Not a real roll
+        if number is None or not 0 <= number <= self.number:
+            # Zero is a valid first roll on a /random 0 N die.
             LOG.info("%s attempted to roll for %s but didn't roll a number?", player, self.item)
             return False
         if player in self.rolls:

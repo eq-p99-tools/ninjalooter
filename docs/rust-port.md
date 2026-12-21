@@ -1,0 +1,99 @@
+# NinjaLooter Rust port
+
+Use [Python at 98a7fab](https://github.com/eq-p99-tools/ninjalooter/tree/98a7fab81b8e3240ed90b81572378261ed3641a7) as the behavior reference. Preserve the decisions a raid leader can make, the messages they paste into EQ, and the data they take home. Layout, scheduling, storage internals and algorithms can change. Record any deliberate behavior change here with its rationale and a test.
+
+## Reference replay
+
+Run [one synthetic raid](../ninjalooter/tests/fixtures/raid_replay.json) through a Rust library without a webview. The [Python tests](../ninjalooter/tests/test_replay_parity.py) verify the same expectations. Run them with `python -m tox -e py3` from the project virtual environment. The fixture uses unrestricted bidding, allows droppable items, and starts with empty state for each case. Times are inclusive EQ local timestamps. Compare the fields in each case, ignoring generated UUIDs.
+
+| Case | Required result |
+| --- | --- |
+| Scan | One raid tick, one Creditt, one Gratss. Scanning leaves raid data unchanged. |
+| Attendance only | Record Bill and the two messages. Leave auctions and kill timers empty. |
+| Full replay through 22:53 | Jim leads at 25 DKP. Record Eye of Veeshan, ignore Eye of Bill. |
+| Full replay through 22:55 | The operator awards Bill the item at 15 DKP. Close it once at the log time, without a duplicate Gratss entry. |
+| Replay starting after the drop | Reconstruct the item from the opening announcement and preserve the same award. |
+
+Both implementations pass these cases. [Rust's fixture test](../crates/raid-core/tests/replay.rs) compares the projected fields directly. [Additional regression tests](../crates/raid-core/tests/regressions.rs) cover live input and operator actions. The reference Python implementation remains available for compatibility tests.
+
+### Run locally
+
+From the repository root, run `cargo test --workspace --locked`. To inspect a real log, run the following command with a local path. Append `attendance` to skip auction and kill processing.
+
+```powershell
+cargo run --locked -p raid-core --example replay -- "C:\EverQuest\Logs\eqlog_charname_P1999Green.txt"
+```
+
+The example reads the file once, uses default settings and writes a diagnostic JSON snapshot to stdout. Its output includes character names and messages. Keep it local. It does not load the user's INI, replace `state.json`, or monitor the directory. For live input, `Engine::push_line` expects complete lines. The [live reader](../crates/runtime/src/tail.rs) buffers partial lines and tracks file offsets across rotation and character changes.
+
+### Regression history
+
+| Reference | Behavior covered |
+| --- | --- |
+| `9051157`, `66f4fc1` | Ignore numbers inside linked items and keep Bottled Djinni and Bloodstained Hilt separate. The monitor reuses one playback device across alerts. |
+| `0c302dd`, `e12c7d6` | Use remembered guilds during a new /who. Filter player deaths and pets while retaining Eye of Veeshan. |
+| `a3c7dc8` | The operator's announcement wins over unrelated bids in full replay. The export test checks the worksheet containing the winning entry. |
+| [Issue 8](https://github.com/eq-p99-tools/ninjalooter/issues/8), `2781d65`, `4f6733b` | Calculate from a selected roster with current alliance membership and explicit ordering. [UI tests](../src/App.test.tsx) exercise pinning, adjustments and copying. The runtime tests verify deletion. |
+| [Issue 9](https://github.com/eq-p99-tools/ninjalooter/issues/9), [issue 10](https://github.com/eq-p99-tools/ninjalooter/issues/10), `d63a44e` | Rust retains three simultaneous auctions and uses civil timestamps. The UI sorts on start time so countdowns reaching zero do not change order. |
+| `0e2f0b4` | One reader tails the current log. The runtime coalesces saves and the UI keys rows by ID. No disk writes occur inside the engine. |
+
+Rust uses elapsed **log time** for the drop cooldown so old logs replay consistently. Only a completed /who with an opening header creates a snapshot. A raid tick must precede or coincide with that snapshot by at most three seconds. Population roll text uses the same adjusted counts as the preview. The Python UI currently recomputes the text without its half and zero overrides.
+
+### How to interpret passing tests
+
+- The shared fixture checks the opening time, accepted bids, leader, final award, close time and absence of duplicate entries. Its scan test starts with a live auction. One synthetic log cannot establish compatibility with every guild's templates.
+- The Python cancellation tests stop at known boundaries and inspect the completed tick or still-active auction. The Rust dialog cancels the isolated import before merge. A file write failure leaves the live raid unchanged.
+- The Python EQDKP test checks both case-colliding sheet names and their distinct attendance timestamps. The Rust tests read the workbook XML, resolve shared strings and check which tick received each award.
+- The Rust app omits the Raid Groups generator. Its roster-size rules could recommend a Cleric group with no clerics. Legacy tab 4 opens Raid Overview. The other tab IDs stay unchanged.
+- A roll of zero counts and uses the player's attempt. A named winner with zero is distinct from a ROT. Zero DKP bids remain invalid. Both engines recognize matching award announcements from other speakers in full replay.
+
+### Shared Logs UI
+
+The source is [p99-login-proxy at 68dade5](https://github.com/eq-p99-tools/p99-login-proxy/tree/68dade5c22768379c44cea2d80f3b3fd20f87c9f). Keep `src/styles/app.css`, `src/styles/tokens.css`, `src/app/theme.ts`, `Button.tsx` and the Logs hook and barrel identical. The sole panel change is the empty message, “No log lines yet.” Keep application-specific CSS in a separate file. The Rust log store reuses the proxy's buckets, filtering and tests, omitting its proxy event formatter.
+
+Run `pnpm install --frozen-lockfile`, `pnpm run check` and `pnpm test` for the UI tests. [Logs tests](../src/features/logs/LogsPanel.test.tsx) exercise the Tauri command contract. The [native shell](../src-tauri/src/main.rs) exposes the same log levels and clear operation.
+
+## Tab comparison
+
+Compare the two apps in dark mode at 960 × 800 using separate copies of the same Python save. The Windows comparison used a 25-player roster with three attendance snapshots, three pending drops, two active auctions, two awards and four kills. The Rust app adds a persistent status bar and exposes settings directly along the top.
+
+- Bidding and Attendance Logs keep the three vertically stacked tables, draggable dividers and actions on the right. Double-click a divider to reset the proportions. Bidding colors active rows by remaining time and shows completion times in history.
+- Population Rolls keeps the roster beside the adjustments. The preview includes zero-count alliances, the total and each roll range. Raid Overview uses three columns at the default width and shows empty classes. Player names initially sort in ascending order.
+- Time of Death Tracking keeps Plane of Sky and its numbered islands first. The filter also searches zones.
+- Changelog includes app-specific tips and an update check. Both apps have Logs after Changelog. The shared proxy panel also shows the log path.
+
+## Desktop checks
+
+Run `pnpm tauri dev` with `NINJALOOTER_HOME` pointing to a writable test directory. The native app reads `state-v2.json` first and falls back to `state.json` only if the native save is absent. On a load error it pauses monitoring. Use **File → Load raid** to select `state-v2.previous.json` or another valid snapshot. Loading or clearing a corrupt native file preserves the unreadable bytes in a separate file.
+
+The [runtime tests](../crates/runtime/tests/portable.rs) cover file changes, timer thresholds, legacy formats, imports, edits, saved filters and workbook contents. The [Python-generated save](../ninjalooter/tests/fixtures/python_state.json) uses fixed IDs for comparison. The [React tests](../src/App.test.tsx) cover table sorting, zero winners, population and overview behavior, tab migration, kill timer expansion, Logs and Changelog.
+
+For a manual check, select a directory containing a copy of the fixture lines in `eqlog_Test_P1999Green.txt`. Disable expiry for historical kills by setting the timer lifetime to zero in Options. Use File → Replay attendance log, scan and select Full raid. Check Bill's award at 15 DKP. For live monitoring, start with an empty file and append lines after the character appears in the footer. A live auction starts when the operator clicks DKP Bid or Roll. Start, reminder and completion copy text for the operator to paste into EQ. Replay recognizes the standard announcement formats. Custom templates can change how an old log is interpreted.
+
+| Workflow | What to verify before switching |
+| --- | --- |
+| Live log and replay | Start at EOF, select and switch characters, handle missing or rotated files, split lines and two-line rolls. Check time bounds, scan counts, progress and cancellation while live data arrives. |
+| Bidding | Detect multiple linked items and names containing numbers. Respect cooldowns, ignored items, NO DROP, configured channels, alliance limits and proxy bids. Verify local and sheet overrides, minimums, random and bank items, and offline startup. |
+| Auction controls | Start, edit, adjust time, remind, complete, undo and handle ties or rots. Keep row selection stable as timers change. Compare copied auction, reminder and award text exactly, including custom templates. Check totals, history, item links and alerts. |
+| Attendance Logs | Match the three-second raid tick window. Retain player history for anonymous entries. Toggle, edit, copy and delete ticks. Apply or ignore Creditt, ignore Gratss, and preserve applied status across restart. |
+| Population Rolls | Pin a tick while newer snapshots arrive. Delete it and fall back to the latest snapshot. Check alliance edits, adjustments, half, zero, reset, ranges and copied text. |
+| Time of Death Tracking | Recognize zones and Sky islands, exclude player and pet deaths, filter, expire, clear and restore timers and collapsed sections. |
+| Raid Overview | Check the selected roster, guild filters, guildless players, class order and totals. |
+| Exports | Compare EQDKP workbook sheet names, row order and cell values. Cover case-only duplicate tick names, loot without a tick, before/after attribution, Eastern time, alliance filtering, adjustments and optional legacy Excel export. |
+| Settings and recovery | Read existing `ninjalooter.ini` and `state.json`, including pre-1.14 player history and pre-1.16.10 auction end times. Preserve custom alliances, unknown settings, active and ignored items, filters and selected tab. Test manual load and backup on clear. |
+| Desktop, Logs and Changelog | Verify tray actions, always-on-top, exit confirmation, themes, file dialogs, sound and text alerts. Lower the log level to reveal buffered messages, clear history, and verify release notes and update prompts. |
+
+## Lessons from the proxy after the rewrite
+
+- [Duplicate reads](https://github.com/eq-p99-tools/p99-login-proxy/pull/31) came from notifications during a write and again when it finished. For a growing EQ log, track file identity and byte offset, retain incomplete lines and drain complete lines promptly. Test two notifications for one write and two identical legitimate lines at different offsets.
+- [Watcher recovery](https://github.com/eq-p99-tools/p99-login-proxy/commit/7db5910abe824edd2ec00e2154385311ec3eb502) and [Windows resume](https://github.com/eq-p99-tools/p99-login-proxy/commit/24437998a919ec3bebc5c44bc542ee8249b11e21) needed explicit handling. Simulate sleep and character changes. Check that exactly one reader continues and old callbacks cannot update the new character.
+- [Local data loss](https://github.com/eq-p99-tools/p99-login-proxy/commit/ecd6414f5e6bc139a6114bf3b6773ebde01ffcb6) led to atomic saves and backups. Keep NinjaLooter's existing batched atomic writes. A corrupt load or failed migration must leave the last good file available. Distinguish an explicit clear from an empty load after an error.
+- [Release parsing](https://github.com/eq-p99-tools/p99-login-proxy/commit/c8ee2848b5bec4a99bbabfd703c53db6657ecd34) and [Windows file locks](https://github.com/eq-p99-tools/p99-login-proxy/commit/ebafb73d16463b39e7f0165c28f49e1d60ff4541) affected upgrades. Test existing `rc1` tags as well as `rc.N`, skip malformed entries, verify the exact artifact before replacement and retain a rollback copy. See the proxy's [release workflow changes](https://github.com/eq-p99-tools/p99-login-proxy/pull/34).
+
+## Release contract
+
+[The release caller](../.github/workflows/release.yml) delegates validation and draft creation to the pinned shared workflows. Rust tags use `vX.Y.Z` or `vX.Y.Z-rc.N` with major version 2 or higher. The workspace version must match the tag without the leading v. The remote source branch is rust while the default branch is master or rust, then main after that transition. Coordinate tags, branch changes and publication with Adam.
+
+The Windows signing job verifies the build digest, timestamped signature and single root EXE in the ZIP. The macOS signing job verifies the universal app identity and stapled disk image. The app uses WKWebView and requires no special JIT or unsigned-memory entitlements. The Linux build produces an x86_64 AppImage. Only final packages reach the shared checksum, attestation and draft steps. The legacy Python release path is limited to version 1 and its Discord job stays disabled.
+
+The [update code](../crates/runtime/src/releases.rs) checks the GitHub asset digest and SHA256SUMS before extracting or staging an update. On Windows and Linux it retains the previous executable as a backup. Restart the app to run the installed build. On macOS the verified disk image opens for installation. A local unsigned build cannot exercise the protected signing environments or validate a published upgrade end to end.

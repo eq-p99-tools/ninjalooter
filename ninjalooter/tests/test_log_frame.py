@@ -1,3 +1,4 @@
+import io
 import logging
 import os
 
@@ -13,6 +14,9 @@ class TestLogFrame(base.NLTestBase):
         self._app = QApplication.instance() or QApplication([])
         self._root = logging.getLogger()
         self._old_level = self._root.level
+        self._console = logging.StreamHandler(io.StringIO())
+        self._root.addHandler(self._console)
+        self.addCleanup(self._root.removeHandler, self._console)
         from ninjalooter.ui.log_frame import LogFrame
 
         self.frame = LogFrame()
@@ -58,6 +62,4 @@ class TestLogFrame(base.NLTestBase):
     def test_console_handler_keeps_the_configured_level(self):
         from ninjalooter import config
 
-        for handler in self._root.handlers:
-            if isinstance(handler, logging.StreamHandler) and handler is not self.frame._handler:
-                self.assertGreaterEqual(handler.level, config.LOG_LEVEL)
+        self.assertEqual(config.LOG_LEVEL, self._console.level)

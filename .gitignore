@@ -19,3 +19,15 @@ state.json*
 *.xlsx
 *.json
 version_info.txt
+/.venv/
+!/ninjalooter/tests/fixtures/raid_replay.json
+/target/
+/node_modules/
+!/package.json
+!/tsconfig.json
+!/data/raid_rules.json
+!/src-tauri/tauri.conf.json
+/src-tauri/gen/
+!/ninjalooter/tests/fixtures/python_state.json
+/ninjalooter.ini.bak
+/ninjalooter-*.backup

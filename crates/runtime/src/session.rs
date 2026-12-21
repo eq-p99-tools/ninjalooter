@@ -1,0 +1,490 @@
+use crate::{
+    actions::{self, Action},
+    config::{alliances, Config, Options, SHIPPED},
+    log_store::{LogLine, LogStore},
+    now,
+    storage::Save,
+    tail::Tail,
+};
+use anyhow::{ensure, Result};
+use raid_core::{AuctionKind, DateTime, Engine, Mode, Raid};
+use serde_json::{json, Value};
+use std::{
+    collections::HashSet,
+    fs::OpenOptions,
+    io::Write,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+pub struct Session {
+    pub root: PathBuf,
+    pub config: Config,
+    pub engine: Engine,
+    pub view: Value,
+    pub revision: u64,
+    pub logs: LogStore,
+    pub tail: Tail,
+    pub alerts: Vec<Alert>,
+    pub import_epoch: u64,
+    pub load_error: Option<String>,
+    dirty: Option<Instant>,
+    notified: HashSet<String>,
+    reminder: Option<(DateTime, u32)>,
+    last_error: String,
+}
+#[derive(Clone, Debug)]
+pub struct Alert {
+    pub kind: &'static str,
+    pub title: String,
+    pub message: String,
+}
+
+impl Session {
+    pub fn open(root: PathBuf) -> Result<Self> {
+        std::fs::create_dir_all(&root)?;
+        let config = Config::open(&root)?;
+        let (save, error) = match Save::load(&root) {
+            Ok(save) => (save, None),
+            Err(e) => {
+                let reason=format!("{e:#}. Recording paused. Load a valid save or explicitly clear data to start over.");
+                (Save::default(), Some(reason))
+            }
+        };
+        let mut engine = Engine::new(Mode::Live, config.settings.clone());
+        engine.raid = save.raid;
+        let mut s = Self {
+            root,
+            config,
+            engine,
+            view: save.view,
+            revision: 1,
+            logs: LogStore::new(),
+            tail: Tail::default(),
+            alerts: vec![],
+            import_epoch: 0,
+            load_error: error,
+            dirty: None,
+            notified: HashSet::new(),
+            reminder: None,
+            last_error: String::new(),
+        };
+        s.log(
+            "INFO",
+            format!("NinjaLooter {} started", env!("CARGO_PKG_VERSION")),
+        );
+        if let Some(e) = &s.load_error {
+            s.log("ERROR", e);
+        }
+        s.purge(now());
+        Ok(s)
+    }
+    pub fn log(&self, level: &str, msg: impl AsRef<str>) {
+        let timestamp = now().strftime("%H:%M:%S").to_string();
+        let message = msg.as_ref();
+        self.logs.push(LogLine {
+            timestamp: timestamp.clone(),
+            level: level.into(),
+            target: "ninjalooter".into(),
+            message: message.into(),
+        });
+        if level != "DEBUG" {
+            if let Ok(mut file) = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.root.join("ninjalooter.log"))
+            {
+                let _ = writeln!(file, "{timestamp} [{level}] {message}");
+            }
+        }
+    }
+
+    pub fn directory(&self) -> PathBuf {
+        let path = &self.config.options["logdir"];
+        if path.trim().is_empty() {
+            return self.root.join("Logs");
+        }
+        self.root.join(path)
+    }
+    pub fn saved(&self) -> Save {
+        Save {
+            schema: 2,
+            raid: self.engine.raid.clone(),
+            view: self.view.clone(),
+        }
+    }
+    pub fn changed(&mut self) {
+        self.revision += 1;
+        self.dirty.get_or_insert_with(Instant::now);
+    }
+    pub fn flush(&mut self) -> Result<()> {
+        if self.dirty.is_some() && self.load_error.is_none() {
+            self.saved().write(&self.root)?;
+            self.dirty = None;
+        }
+        Ok(())
+    }
+    pub fn load(&mut self, path: &Path) -> Result<()> {
+        let save = Save::read(path)?;
+        self.replace(save, true)?;
+        self.log("INFO", "Raid loaded");
+        Ok(())
+    }
+    pub fn clear(&mut self) -> Result<()> {
+        let mut save = Save {
+            view: self.view.clone(),
+            ..Default::default()
+        };
+        if let Some(view) = save.view.as_object_mut() {
+            for key in ["pinned", "overview", "adjust"] {
+                view.remove(key);
+            }
+        }
+        self.replace(save, self.config.enabled("backup_on_clear"))?;
+        self.log("INFO", "Raid cleared");
+        Ok(())
+    }
+    fn replace(&mut self, save: Save, backup: bool) -> Result<()> {
+        if self.load_error.is_some() {
+            let path = self.root.join(crate::storage::NATIVE);
+            if path.try_exists()? {
+                std::fs::copy(
+                    path,
+                    self.root
+                        .join(format!("unreadable-{}.json", uuid::Uuid::new_v4())),
+                )?;
+            }
+        } else if backup {
+            self.saved().backup(&self.root)?;
+        }
+        save.write(&self.root)?;
+        self.engine.reset_stream();
+        self.engine.raid = save.raid;
+        self.view = save.view;
+        self.load_error = None;
+        self.notified.clear();
+        self.reminder = None;
+        self.dirty = None;
+        self.import_epoch += 1;
+        self.revision += 1;
+        self.purge(now());
+        Ok(())
+    }
+    pub fn configure(&mut self, changes: Options) -> Result<()> {
+        let cfg = self.config.change(&self.root, changes)?;
+        if cfg.options["logdir"] != self.config.options["logdir"] {
+            self.tail = Tail::default();
+            self.engine.reset_stream();
+            self.import_epoch += 1;
+        }
+        self.engine.settings = cfg.settings.clone();
+        self.config = cfg;
+        self.purge(now());
+        self.revision += 1;
+        Ok(())
+    }
+
+    pub fn snapshot(&self) -> Value {
+        let raid = &self.engine.raid;
+        let items = raid
+            .pending
+            .iter()
+            .chain(&raid.ignored)
+            .chain(raid.active.iter().chain(&raid.history).map(|a| &a.item))
+            .filter_map(|d| {
+                self.engine
+                    .settings
+                    .items
+                    .get(&d.name.to_ascii_lowercase())
+                    .map(|m| (&d.name, m))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        json!({
+            "revision": self.revision,
+            "version": env!("CARGO_PKG_VERSION"),
+            "time": now(),
+            "log": self.tail.current,
+            "error": self.load_error,
+            "monitor_error": self.last_error,
+            "options": self.config.options,
+            "alliances": self.config.alliances,
+            "shipped": alliances(SHIPPED,""),
+            "view": self.view,
+            "raid": raid,
+            "items": items,
+        })
+    }
+    pub fn act(&mut self, action: Action) -> Result<Option<String>> {
+        ensure!(
+            self.load_error.is_none(),
+            "Load a valid save or clear data before editing"
+        );
+        let read_only = matches!(
+            action,
+            Action::Copy { .. } | Action::CopyTick { .. } | Action::Population { .. }
+        );
+        let deleted = match &action {
+            Action::DeleteTick { id } => Some(id.clone()),
+            _ => None,
+        };
+        let text = actions::apply(&mut self.engine.raid, &self.config, now(), action)?;
+        if let Some(id) = deleted {
+            if self.view["pinned"] == id {
+                self.view["pinned"] = json!("");
+                self.view["adjust"] = json!({});
+            }
+            if self.view["overview"] == id {
+                self.view["overview"] = json!("");
+            }
+        }
+        if !read_only {
+            self.changed();
+        }
+        Ok(text)
+    }
+
+    pub fn merge(&mut self, mut imported: Raid, epoch: u64) -> Result<()> {
+        ensure!(
+            self.import_epoch == epoch && self.load_error.is_none(),
+            "Raid changed during import. Please rescan."
+        );
+        let r = &mut self.engine.raid;
+        for a in &imported.active {
+            ensure!(
+                !r.active
+                    .iter()
+                    .any(|old| old.item.name.eq_ignore_ascii_case(&a.item.name)
+                        || (matches!(a.kind, AuctionKind::Random { .. }) && old.kind == a.kind)),
+                "Import conflicts with an active auction for {}",
+                a.item.name
+            );
+        }
+        // Commit to disk before publishing the new raid. A retry after a failed
+        // write must not append the same import twice.
+        let mut merged = self.saved();
+        merged.backup(&self.root)?;
+        let r = &mut merged.raid;
+        for (name, p) in imported.players {
+            r.players.entry(name).or_insert(p);
+        }
+        if imported
+            .ticks
+            .last()
+            .is_some_and(|last| r.ticks.last().is_none_or(|old| last.time >= old.time))
+        {
+            r.last_who = imported.last_who;
+            reset_latest_adjustment(&mut merged.view);
+        }
+        r.ticks.append(&mut imported.ticks);
+        r.ticks.sort_by_key(|t| t.time);
+        r.kills.append(&mut imported.kills);
+        r.kills.sort_by_key(|k| k.time);
+        r.gratss.append(&mut imported.gratss);
+        r.gratss.sort_by_key(|m| m.time);
+        r.creditt.append(&mut imported.creditt);
+        r.creditt.sort_by_key(|m| m.time);
+        r.pending.append(&mut imported.pending);
+        r.ignored.append(&mut imported.ignored);
+        r.active.append(&mut imported.active);
+        r.history.append(&mut imported.history);
+        r.history.sort_by_key(|a| a.end);
+        merged.write(&self.root)?;
+        self.engine.raid = merged.raid;
+        self.import_epoch += 1;
+        self.revision += 1;
+        self.dirty = None;
+        self.log("INFO", "Log replay imported");
+        Ok(())
+    }
+    fn purge(&mut self, time: DateTime) {
+        let days = self.config.number("kill_timer_ttl_days");
+        if days == 0 {
+            return;
+        }
+        let kills = &mut self.engine.raid.kills;
+        let old = kills.len();
+        kills.retain(|k| time.duration_since(k.time).as_secs() < i64::from(days) * 86400);
+        if old != kills.len() {
+            self.changed();
+        }
+    }
+    pub fn step(&mut self, scan: bool) -> Result<()> {
+        if self.load_error.is_some() {
+            return Ok(());
+        }
+        let time = now();
+        let save_result = if self
+            .dirty
+            .is_some_and(|t| t.elapsed() >= Duration::from_secs(1))
+        {
+            self.flush()
+        } else {
+            Ok(())
+        };
+        if scan {
+            self.check_alerts(time);
+            self.purge(time);
+        }
+        let result = self.tail.poll(
+            &self.directory(),
+            self.config.enabled("auto_swap_logfile"),
+            scan,
+        );
+        let msg = match &result {
+            Err(e) => format!("{e:#}"),
+            Ok(_) if self.tail.current.is_none() => {
+                "No EQ logs found. Choose an EQ log directory in File.".into()
+            }
+            _ => String::new(),
+        };
+        if msg != self.last_error {
+            self.last_error = msg;
+            if !self.last_error.is_empty() {
+                self.log("WARN", &self.last_error);
+            }
+            self.revision += 1;
+        }
+        let Ok(batch) = result else {
+            return save_result;
+        };
+        if batch.switched {
+            self.engine.reset_stream();
+            let name = self
+                .tail
+                .current
+                .as_ref()
+                .map(|f| f.character.clone())
+                .unwrap_or_default();
+            if !name.is_empty() {
+                self.log("INFO", format!("Monitoring {name}"));
+            }
+            self.config.settings.operator.clone_from(&name);
+            self.engine.settings.operator = name;
+            self.revision += 1;
+        }
+        if !batch.lines.is_empty() {
+            self.process(&batch.lines, time)?;
+        }
+        save_result
+    }
+    pub fn process(&mut self, lines: &[String], time: DateTime) -> Result<()> {
+        let counts = |r: &Raid| {
+            [
+                r.pending.len(),
+                r.ignored.len(),
+                r.ticks.len(),
+                r.kills.len(),
+                r.creditt.len(),
+                r.gratss.len(),
+                r.active.iter().map(|a| a.entries.len()).sum(),
+            ]
+        };
+        let before = counts(&self.engine.raid);
+        let zone = self.engine.raid.zone.clone();
+        for line in lines {
+            self.engine.push_line(line);
+        }
+        let r = &self.engine.raid;
+        let after = counts(r);
+        if before != after || r.zone != zone {
+            if after[2] > before[2] {
+                reset_latest_adjustment(&mut self.view);
+            }
+            if after[0] > before[0] {
+                let message = r.pending[before[0]..]
+                    .iter()
+                    .map(|d| d.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.alerts.push(Alert {
+                    kind: "new_drop",
+                    title: "New drops".into(),
+                    message,
+                });
+            }
+            for tick in &r.ticks[before[2]..] {
+                if tick.raidtick {
+                    self.alerts.push(Alert {
+                        kind: "new_raidtick",
+                        title: "Raid tick recorded".into(),
+                        message: format!("{} players", tick.players.len()),
+                    });
+                    self.reminder = Some((time, 0));
+                }
+            }
+            self.log(
+                "DEBUG",
+                format!(
+                    "Processed {} lines. {} drops, {} ticks, {} kills, {} active bids",
+                    lines.len(),
+                    after[0],
+                    after[2],
+                    after[3],
+                    after[6]
+                ),
+            );
+            self.changed();
+        }
+        if self.engine.settings.alliance != self.config.settings.alliance {
+            self.configure(
+                [(
+                    "default_alliance".into(),
+                    self.engine.settings.alliance.clone(),
+                )]
+                .into(),
+            )?;
+        }
+        Ok(())
+    }
+    pub fn check_alerts(&mut self, time: DateTime) {
+        for a in &self.engine.raid.active {
+            let secs = actions::remaining(a, &self.config, time);
+            let key = format!("{}:expiry", a.item.id);
+            if secs > 30 {
+                self.notified.remove(&key);
+            } else if secs > 0 && self.notified.insert(key) {
+                self.alerts.push(Alert {
+                    kind: "auction_expiring",
+                    title: "Auction ending soon".into(),
+                    message: a.item.name.clone(),
+                });
+            }
+            if matches!(a.kind, AuctionKind::Dkp { .. }) {
+                for (opt, label) in [
+                    ("second_main_reminder_dkp", "Second main"),
+                    ("alt_reminder_dkp", "Alt"),
+                ] {
+                    let limit = self.config.number(&format!("alerts.{opt}"));
+                    if limit > 0
+                        && a.highest().first().is_some_and(|e| e.1 > limit)
+                        && self.notified.insert(format!("{}:{opt}", a.item.id))
+                    {
+                        self.alerts.push(Alert {
+                            kind: "",
+                            title: format!("{label} cap exceeded"),
+                            message: format!("{} exceeds {limit} DKP", a.item.name),
+                        });
+                    }
+                }
+            }
+        }
+        if let Some((start, count)) = self.reminder {
+            if count < self.config.number("alerts.max_raidtick_reminders")
+                && time.duration_since(start).as_secs() >= 3600 + i64::from(count) * 600
+            {
+                self.alerts.push(Alert {
+                    kind: "raidtick_reminder",
+                    title: "Raid tick reminder".into(),
+                    message: "More than an hour since the last raid tick.".into(),
+                });
+                self.reminder = Some((start, count + 1));
+            }
+        }
+    }
+}
+
+fn reset_latest_adjustment(view: &mut Value) {
+    if view["pinned"].as_str().is_none_or(str::is_empty) {
+        view["adjust"] = json!({});
+    }
+}

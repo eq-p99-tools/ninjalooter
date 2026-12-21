@@ -979,7 +979,7 @@ class TestMessageHandlers(base.NLTestBase):
         # Roll doesn't match any active auction target
         line = (
             "[Sun Aug 16 22:47:31 2020] "
-            "**It could have been any number from 0 to 9999, "
+            f"**It could have been any number from 0 to {target + 1}, "
             "but this time it turned up a 50.Mary"
         )
         match = config.MATCH_RAND2.match(line)

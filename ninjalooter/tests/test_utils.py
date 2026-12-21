@@ -2,6 +2,8 @@ import datetime
 import json
 import os
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 from unittest import mock
 
 import requests_mock
@@ -490,7 +492,19 @@ class TestUtils(base.NLTestBase):
         try:
             result = utils.export_to_eqdkp(path)
             self.assertTrue(result)
-            self.assertGreater(os.path.getsize(path), 0)
+            with zipfile.ZipFile(path) as workbook:
+                manifest = ET.fromstring(workbook.read("xl/workbook.xml"))
+                names = [sheet.attrib["name"] for sheet in manifest.findall(".//{*}sheet")]
+                self.assertEqual(["Creditt & Gratss", "LadyVox", "ladyvox 2"], names)
+                strings = ET.fromstring(workbook.read("xl/sharedStrings.xml"))
+                for index, second in [(2, "32"), (3, "33")]:
+                    sheet = ET.fromstring(workbook.read(f"xl/worksheets/sheet{index}.xml"))
+                    cell = sheet.find(".//{*}c[@r='A1']/{*}v")
+                    self.assertIsNotNone(cell)
+                    self.assertEqual(
+                        f"[Sun Aug 16 22:46:{second} 2020] [ANONYMOUS] Jim <Venerate> {{50 Warrior}}",
+                        strings[int(cell.text)].findtext("{*}t"),
+                    )
         finally:
             os.unlink(path)
 

@@ -130,15 +130,17 @@ class TestReplayAttendance(base.NLTestBase):
         start = datetime.datetime(2020, 8, 16, 22, 0, 0)
         end = datetime.datetime(2020, 8, 17, 0, 0, 0)
 
-        call_count = [0]
+        calls = []
 
-        def cancel_after_one(current, total):  # pylint: disable=unused-argument
-            call_count[0] += 1
-            return call_count[0] <= 3
+        def cancel_after_one(current, total):
+            calls.append((current, total))
+            return current < 6  # Stop immediately before the second RAIDTICK.
 
         logreplay.replay_attendance(lines, start, end, progress_callback=cancel_after_one)
-        # Should have stopped early; may or may not complete first who block
-        self.assertLessEqual(len(config.ATTENDANCE_LOGS), 1)
+        self.assertEqual([(i, len(lines)) for i in range(7)], calls)
+        self.assertEqual(1, len(config.ATTENDANCE_LOGS))
+        self.assertEqual({"Bill", "Tom"}, set(config.ATTENDANCE_LOGS[0].log))
+        self.assertTrue(config.ATTENDANCE_LOGS[0].raidtick)
 
     def test_replay_sample_attendance_logs(self):
         lines = base.SAMPLE_ATTENDANCE_LOGS.splitlines(keepends=True)
@@ -314,15 +316,16 @@ class TestReplayFull(base.NLTestBase):
         start = datetime.datetime(2020, 8, 16, 22, 0, 0)
         end = datetime.datetime(2020, 8, 17, 0, 0, 0)
 
-        call_count = [0]
+        def cancel_before_award(current, total):
+            return current < total - 1
 
-        def cancel_immediately(current, total):  # pylint: disable=unused-argument
-            call_count[0] += 1
-            return call_count[0] <= 1
-
-        logreplay.replay_full(lines, start, end, progress_callback=cancel_immediately)
-        # Should have stopped very early
-        self.assertEqual(len(config.HISTORICAL_AUCTIONS), 0)
+        logreplay.replay_full(lines, start, end, progress_callback=cancel_before_award)
+        self.assertEqual(1, len(config.ATTENDANCE_LOGS))
+        self.assertEqual(1, len(config.ACTIVE_AUCTIONS))
+        auction = next(iter(config.ACTIVE_AUCTIONS.values()))
+        self.assertEqual([("Bill", 15)], auction.highest())
+        self.assertIsNone(auction.end_time)
+        self.assertFalse(config.HISTORICAL_AUCTIONS)
 
     def test_replay_full_sets_end_time(self):
         """Completed auctions should have end_time set from the log timestamp."""

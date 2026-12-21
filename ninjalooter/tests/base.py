@@ -165,6 +165,11 @@ class NLTestBase(unittest.TestCase):
         config.MIN_DKP = 1
         config.DROP_COOLDOWN = 60
         config.MIN_BID_TIME = 151
+        # Roll targets and the cursor are mutable globals. Keep results independent
+        # of the user's INI and which auction test ran immediately before this one.
+        targets = mock.patch.multiple(config, NUMBERS=[1111, 2222, 3333], LAST_NUMBER=0)
+        targets.start()
+        self.addCleanup(targets.stop)
         config.NODROP_ONLY = False
         config.RESTRICT_BIDS = False
         config.RESTRICT_EXPORT = True

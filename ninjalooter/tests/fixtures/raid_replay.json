@@ -1,0 +1,54 @@
+{
+  "lines": [
+    "[Sun Aug 16 22:46:29 2020] Toald tells the guild, 'RAIDTICK'",
+    "[Sun Aug 16 22:46:32 2020] Players on EverQuest:",
+    "[Sun Aug 16 22:46:32 2020] ---------------------------",
+    "[Sun Aug 16 22:46:32 2020] [50 Warrior] Bill (Dark Elf) <Kingdom> LFG",
+    "[Sun Aug 16 22:46:32 2020] There are 1 player in Plane of Sky.",
+    "[Sun Aug 16 22:47:00 2020] Bill -> Toald: creditt Bill 10 for tanking",
+    "[Sun Aug 16 22:48:00 2020] Eye of Bill has been slain by an azarack!",
+    "[Sun Aug 16 22:48:01 2020] Eye of Veeshan has been slain by Bill!",
+    "[Sun Aug 16 22:50:00 2020] Peter says out of character, 'Blade of Carnage'",
+    "[Sun Aug 16 22:51:00 2020] You auction, '~[Blade of Carnage] - BID IN /AUC, MIN 10 DKP. You MUST include the item name in your bid! Closing in 5 minutes.'",
+    "[Sun Aug 16 22:52:00 2020] Bill auctions, 'Blade of Carnage 15'",
+    "[Sun Aug 16 22:53:00 2020] Jim auctions, 'Blade of Carnage 25'",
+    "[Sun Aug 16 22:55:00 2020] You auction, '~Gratss Bill on [Blade of Carnage] (15 DKP)!'"
+  ],
+  "start": "2020-08-16T22:46:29",
+  "end": "2020-08-16T22:55:00",
+  "scan": {"total_whos": 1, "raidtick_whos": 1, "creditt_count": 1, "gratss_count": 1},
+  "cases": {
+    "attendance": {
+      "mode": "attendance",
+      "ticks": [{"raidtick": true, "zone": "Plane of Sky", "players": ["Bill"]}],
+      "creditt": ["Bill"], "gratss": ["You"], "kills": [],
+      "ignored": [], "pending": [], "active": [], "history": []
+    },
+    "before_award": {
+      "mode": "full",
+      "end": "2020-08-16T22:53:00",
+      "ticks": [{"raidtick": true, "zone": "Plane of Sky", "players": ["Bill"]}],
+      "creditt": ["Bill"], "gratss": [], "kills": ["Eye of Veeshan"],
+      "ignored": [], "pending": [],
+      "active": [{"item": "Blade of Carnage", "reporter": "Peter", "start": "2020-08-16T22:51:00",
+        "bids": [["Bill", 15], ["Jim", 25]], "highest": [["Jim", 25]], "end": null}],
+      "history": []
+    },
+    "after_award": {
+      "mode": "full",
+      "ticks": [{"raidtick": true, "zone": "Plane of Sky", "players": ["Bill"]}],
+      "creditt": ["Bill"], "gratss": [], "kills": ["Eye of Veeshan"],
+      "ignored": [], "pending": [], "active": [],
+      "history": [{"item": "Blade of Carnage", "reporter": "Peter", "start": "2020-08-16T22:51:00",
+        "bids": [["Bill", 15]], "highest": [["Bill", 15]], "end": "2020-08-16T22:55:00"}]
+    },
+    "mid_auction": {
+      "mode": "full",
+      "start": "2020-08-16T22:51:00",
+      "ticks": [], "creditt": [], "gratss": [], "kills": [],
+      "ignored": [], "pending": [], "active": [],
+      "history": [{"item": "Blade of Carnage", "reporter": "(replay)", "start": "2020-08-16T22:51:00",
+        "bids": [["Bill", 15]], "highest": [["Bill", 15]], "end": "2020-08-16T22:55:00"}]
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "ninjalooter-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 1420 --strictPort",
+    "build": "tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "3.24.2"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@testing-library/react": "^16.3.0",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "jsdom": "^26.0.0",
+    "prettier": "^3.10.3",
+    "typescript": "~5.8.3",
+    "vite": "^7.3.8",
+    "vitest": "^3.0.9"
+  }
+}

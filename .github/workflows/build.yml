@@ -3,7 +3,7 @@ name: Build
 on:
   push:
     branches: ["master"]
-    tags: ["v*", "[0-9]*"]
+    tags: ["v1.*", "1.*"]
   pull_request:
     branches: ["master"]
   workflow_dispatch:
@@ -14,6 +14,9 @@ on:
 
 jobs:
   build:
+    if: >-
+      (!startsWith(github.ref, 'refs/tags/') || startsWith(github.ref_name, 'v1.') || startsWith(github.ref_name, '1.')) &&
+      (!inputs.tag || startsWith(inputs.tag, 'v1.') || startsWith(inputs.tag, '1.'))
     runs-on: windows-latest
     outputs:
       zip_name: ${{ steps.artifacts.outputs.zip_name }}
@@ -40,6 +43,8 @@ jobs:
           import os, re, semver
           tag = os.environ["RELEASE_TAG"].lstrip("v")
           v = semver.Version.parse(tag)
+          if v.major != 1:
+              raise SystemExit("This workflow only packages Python 1.x")
           # Console is explicit: only a tag that already has build metadata,
           # such as 1.18.5-rc1+console, opens a console window.
           pre = repr(v.prerelease) if v.prerelease else "None"

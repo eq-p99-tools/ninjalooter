@@ -1,0 +1,28 @@
+[package]
+name = "ninjalooter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-ico"] }
+tauri-plugin-notification = "2"
+tauri-plugin-single-instance = "2"
+ninjalooter-runtime = { path = "../crates/runtime" }
+raid-core = { path = "../crates/raid-core" }
+serde_json.workspace = true
+anyhow = "1"
+rfd = "0.15"
+arboard = {version = "3", default-features = false}
+rodio = { version = "0.22", default-features = false, features = ["playback", "mp3", "wav"] }
+open = "5"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]

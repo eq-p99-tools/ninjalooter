@@ -245,6 +245,18 @@ class TestModels(base.NLTestBase):
             .format(auc.time_remaining_text()),
             auc.bid_text())
 
+    def test_zero_is_a_roll_and_uses_the_players_attempt(self):
+        auction = models.RandomAuction(models.ItemDrop("Copper Disc", "Jim", "timestamp"), number=100)
+        self.assertFalse(auction.add(None, "Jim"))
+        self.assertTrue(auction.add(0, "Jim"))
+        self.assertFalse(auction.add(88, "Jim"))
+        self.assertEqual([("Jim", 0)], auction.highest())
+        self.assertIn("Gratss Jim on [Copper Disc] with 0 / 100!", auction.win_text())
+        self.assertTrue(auction.add(0, "Bill"))
+        self.assertEqual([("Jim", 0), ("Bill", 0)], auction.highest())
+        self.assertTrue(auction.add(1, "Tom"))
+        self.assertEqual([("Tom", 1)], auction.highest())
+
     def test_RandomAuction_model_add(self):
         item_name = 'Copper Disc'
         itemdrop = models.ItemDrop(item_name, "Jim", "timestamp")
