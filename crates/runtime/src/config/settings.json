@@ -1,0 +1,156 @@
+[
+  {
+    "label": "Menu settings",
+    "pages": [
+      {
+        "label": "Options",
+        "blocks": [
+          {
+            "heading": "Appearance",
+            "fields": [
+              { "key": "theme.mode", "label": "Theme", "kind": "theme", "default": "system" }
+            ],
+            "description": "Preview a theme here. Save to keep it or Cancel to go back."
+          },
+          {
+            "heading": "Options",
+            "fields": [
+              { "key": "always_on_top", "label": "Always on top", "kind": "checkbox", "default": "false" },
+              { "key": "auto_swap_logfile", "label": "Auto-switch characters", "kind": "checkbox", "default": "true" },
+              { "key": "confirm_exit", "label": "Confirm exit", "kind": "checkbox", "default": "true" },
+              { "key": "export_time_in_eastern", "label": "Export in Eastern time", "kind": "checkbox", "default": "true" },
+              { "key": "theme.native_file_dialogs", "label": "Use native file dialogs", "kind": "checkbox", "default": "true" }
+            ],
+            "description": "Native file dialogs use your operating system’s appearance. Turn this off to use NinjaLooter’s theme."
+          }
+        ]
+      },
+      {
+        "label": "Bidding",
+        "blocks": [
+          {
+            "fields": [
+              { "key": "primary_bid_channel", "label": "Announce in", "kind": "channel", "default": "auc" },
+              { "key": "drop_channels", "label": "Drops", "kind": "channels", "default": "say,ooc", "choices": "drop" },
+              { "key": "bid_channels", "label": "Bids", "kind": "channels", "default": "say,auc,shout,gu", "choices": "bid" }
+            ]
+          },
+          {
+            "fields": [
+              { "key": "restrict_bids", "label": "Restrict bids to alliance", "kind": "checkbox", "default": "false" },
+              { "key": "restrict_export", "label": "Restrict export to alliance", "kind": "checkbox", "default": "true" },
+              { "key": "nodrop_only", "label": "Ignore droppable items", "kind": "checkbox", "default": "false" },
+              { "key": "tick_before_loot", "label": "Tick before loot (Quake mode)", "kind": "checkbox", "default": "true" },
+              { "key": "remember_player_data", "label": "Use cached player data", "kind": "checkbox", "default": "true" }
+            ],
+            "description": "Edit guilds and roll order under Bidding → Alliance → Edit Alliances."
+          }
+        ]
+      },
+      {
+        "label": "Alerts",
+        "blocks": [
+          {
+            "heading": "Alerts menu",
+            "fields": [
+              { "key": "alerts.audio_enabled", "label": "Audio alerts", "kind": "checkbox", "default": "true" },
+              { "key": "alerts.text_enabled", "label": "Text alerts", "kind": "checkbox", "default": "true" }
+            ],
+            "description": "Set sounds and reminder thresholds under Alert details."
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "label": "Advanced",
+    "pages": [
+      {
+        "label": "Raid data",
+        "blocks": [
+          {
+            "heading": "Raid data",
+            "fields": [
+              { "key": "backup_on_clear", "label": "Back up on clear", "kind": "checkbox", "default": "true" },
+              { "key": "allow_excel_export", "label": "Enable legacy Excel export", "kind": "checkbox", "default": "false" }
+            ]
+          },
+          {
+            "fields": [
+              { "key": "kill_timer_ttl_days", "label": "Keep kill timers for days (0 keeps all)", "kind": "integer", "default": "7", "max": 999999 },
+              { "key": "overview_class_order", "label": "Class order", "kind": "text", "default": "Warrior,Cleric,Bard,Magician,Wizard,Monk,Shaman,Enchanter,Rogue,Necromancer,Shadow Knight,Paladin,Druid,Ranger" }
+            ],
+            "description": "Separate class names with commas to set the order in Raid Overview. Changes are saved in ninjalooter.ini."
+          }
+        ]
+      },
+      {
+        "label": "Auction timing",
+        "blocks": [
+          {
+            "heading": "Auctions and rolls",
+            "fields": [
+              { "key": "min_bid_time", "label": "Bid time in seconds", "kind": "integer", "default": "150", "max": 999999 },
+              { "key": "drop_cooldown", "label": "Drop cooldown in seconds", "kind": "integer", "default": "60", "max": 4294967295 },
+              { "key": "numbers", "label": "Roll targets", "kind": "targets", "default": "1111,2222,3333,4444,5555,6666,7777,8888,9999", "description": "Each target is the upper limit for a roll auction. A player can still roll zero." }
+            ],
+            "description": "Separate roll targets with commas."
+          }
+        ]
+      },
+      {
+        "label": "Item rules",
+        "blocks": [
+          {
+            "fields": [
+              { "key": "min_dkp.default", "label": "Default minimum DKP", "kind": "integer", "default": "1", "max": 4294967295 },
+              { "key": "min_dkp.sheet_url", "label": "Public Google sheet URL or ID", "kind": "text", "default": "", "description": "Saving changes to item rules reloads this sheet. If the sheet fails to load, your previous settings stay in place." },
+              { "key": "min_dkp.sheet_name_column", "label": "Item column", "kind": "text", "default": "Item" },
+              { "key": "min_dkp.sheet_value_column", "label": "Minimum column", "kind": "text", "default": "Minimum" },
+              { "key": "min_dkp.sheet_restrictions_column", "label": "Class restrictions column", "kind": "text", "default": "Restrictions" },
+              { "key": "min_dkp.sheet_droppable_column", "label": "Droppable column", "kind": "text", "default": "Droppable" }
+            ],
+            "note": "Leave the sheet blank to use the bundled data and local item_data.json."
+          }
+        ]
+      },
+      {
+        "label": "Messages",
+        "blocks": [
+          {
+            "intro": "Available fields",
+            "example": "{item} {classes} {player} {min} {target} {roll} {number} {channel} {time_remaining}",
+            "fields": [
+              { "key": "bid_message_new", "label": "New auction", "kind": "text", "default": "[{item}]{classes} - BID IN /{channel}, MIN {min} DKP. You MUST include the item name in your bid! Closing in {time_remaining}. " },
+              { "key": "bid_message_reminder", "label": "Reminder", "kind": "text", "default": "[{item}]{classes} - BID IN /{channel}. You MUST include the item name in your bid! Currently: `{player}` with {number} DKP - Closing in {time_remaining}! " },
+              { "key": "roll_message", "label": "Roll", "kind": "text", "default": "[{item}]{classes} ROLL {target} NOW!" },
+              { "key": "grats_message_bid", "label": "DKP award", "kind": "text", "default": "Gratss {player} on [{item}] ({number} DKP)!" },
+              { "key": "grats_message_roll", "label": "Roll award", "kind": "text", "default": "Gratss {player} on [{item}] with {roll} / {target}!" }
+            ]
+          }
+        ]
+      },
+      {
+        "label": "Alert details",
+        "blocks": [
+          {
+            "fields": [
+              { "key": "alerts.second_main_reminder_dkp", "label": "Second main cap in DKP", "kind": "integer", "default": "", "max": 4294967295, "optional": true },
+              { "key": "alerts.alt_reminder_dkp", "label": "Alt cap in DKP", "kind": "integer", "default": "", "max": 4294967295, "optional": true },
+              { "key": "alerts.max_raidtick_reminders", "label": "Maximum tick reminders", "kind": "integer", "default": "5", "max": 999999 }
+            ]
+          },
+          {
+            "intro": "Leave sound paths blank to use the bundled alerts.",
+            "fields": [
+              { "key": "alerts.new_drop", "label": "New drop", "kind": "sound", "default": "" },
+              { "key": "alerts.auction_expiring", "label": "Auction expiring", "kind": "sound", "default": "" },
+              { "key": "alerts.new_raidtick", "label": "New raid tick", "kind": "sound", "default": "" },
+              { "key": "alerts.raidtick_reminder", "label": "Raid tick reminder", "kind": "sound", "default": "" }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

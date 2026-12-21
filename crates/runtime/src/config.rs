@@ -11,60 +11,7 @@ use std::{
 
 pub type Options = BTreeMap<String, String>;
 pub const SHIPPED:&str = "Good Guys:Good Guys;Lineage:Lineage,Venerate,Syndicate,Smoking Lounge;Castle:Castle,Ancient Blood,Gathered Might,Freya's Chariot,Black Lotus,Akatsuki,Dungeon Crawlers of Norrath,Senpai;Kingdom:Kingdom,Karens of Karana;";
-const DEFAULTS: &str = r#"[default]
-last_run_version =
-logdir = C:\Everquest\
-primary_bid_channel = auc
-numbers = 1111,2222,3333,4444,5555,6666,7777,8888,9999
-drop_channels = say,ooc
-bid_channels = say,auc,shout,gu
-min_bid_time = 150
-drop_cooldown = 60
-nodrop_only = false
-restrict_bids = false
-restrict_export = true
-tick_before_loot = true
-always_on_top = false
-confirm_exit = true
-raidtick_filter = false
-hide_rots = false
-backup_on_clear = true
-auto_swap_logfile = true
-allow_excel_export = false
-export_time_in_eastern = true
-remember_player_data = true
-kill_timer_ttl_days = 7
-overview_class_order = Warrior,Cleric,Bard,Magician,Wizard,Monk,Shaman,Enchanter,Rogue,Necromancer,Shadow Knight,Paladin,Druid,Ranger
-default_alliance = Good Guys
-alliances =
-extra_alliances =
-bid_message_new = "[{item}]{classes} - BID IN /{channel}, MIN {min} DKP. You MUST include the item name in your bid! Closing in {time_remaining}. "
-bid_message_reminder = "[{item}]{classes} - BID IN /{channel}. You MUST include the item name in your bid! Currently: `{player}` with {number} DKP - Closing in {time_remaining}! "
-roll_message = "[{item}]{classes} ROLL {target} NOW!"
-grats_message_bid = "Gratss {player} on [{item}] ({number} DKP)!"
-grats_message_roll = "Gratss {player} on [{item}] with {roll} / {target}!"
-[theme]
-mode = system
-dark_mode = true
-native_file_dialogs = true
-[alerts]
-text_enabled = true
-audio_enabled = true
-new_drop =
-auction_expiring =
-raidtick_reminder =
-new_raidtick =
-second_main_reminder_dkp =
-alt_reminder_dkp =
-max_raidtick_reminders = 5
-[min_dkp]
-default = 1
-sheet_url =
-sheet_name_column = Item
-sheet_value_column = Minimum
-sheet_restrictions_column = Restrictions
-sheet_droppable_column = Droppable
-"#;
+mod schema;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Alliance {
@@ -175,7 +122,7 @@ impl Config {
         } else {
             String::new()
         };
-        let mut options = parse(DEFAULTS);
+        let mut options = schema::defaults();
         let file = parse(&raw);
         for (key, value) in &file {
             if options.contains_key(key) {
@@ -235,30 +182,8 @@ impl Config {
                 })
                 .collect()
         };
-        let targets = list(&options["numbers"])
-            .into_iter()
-            .map(|v| v.parse::<u32>())
-            .collect::<Result<Vec<_>, _>>()?;
-        ensure!(
-            !targets.is_empty() && !targets.contains(&0),
-            "Enter at least one positive roll target"
-        );
-        for k in [
-            "min_bid_time",
-            "kill_timer_ttl_days",
-            "alerts.max_raidtick_reminders",
-        ] {
-            ensure!(
-                options[k].parse::<u32>().is_ok_and(|n| n < 1_000_000),
-                "Invalid {k}"
-            );
-        }
-        for key in ["alerts.alt_reminder_dkp", "alerts.second_main_reminder_dkp"] {
-            ensure!(
-                options[key].is_empty() || options[key].parse::<u32>().is_ok(),
-                "Invalid {key}"
-            );
-        }
+        schema::validate_numbers(&options)?;
+        let targets = schema::roll_targets(&options["numbers"])?;
         let settings = Settings {
             remember_players: yes(&options["remember_player_data"]),
             minimum_dkp: options["min_dkp.default"].parse()?,
@@ -498,7 +423,7 @@ mod tests {
 
     #[test]
     fn custom_sheet_columns_match_qt_prices_restrictions_and_droppable_flags() {
-        let mut options = parse(DEFAULTS);
+        let mut options = schema::defaults();
         for (field, column) in [
             ("name", "Name"),
             ("value", "Price"),
@@ -561,7 +486,7 @@ mod tests {
 
     #[test]
     fn a_sheet_missing_a_required_column_is_not_a_valid_replacement() {
-        let opts = parse(DEFAULTS);
+        let opts = schema::defaults();
         let good = parse_sheet(&opts, &b"Item,Minimum\nBlade of Carnage,25\n"[..]).unwrap();
         assert_eq!(good["blade of carnage"].min_dkp, Some(25));
         let err = parse_sheet(&opts, &b"Item,Price\nBlade of Carnage,50\n"[..]).unwrap_err();

@@ -1,4 +1,11 @@
-import { Activity, useEffect, useState, useCallback, useRef } from "react";
+import {
+  Activity,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useCallback,
+  useRef,
+} from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -159,7 +166,9 @@ export function App() {
     },
     [error, notice, refresh, nativeDialogs],
   );
-  useEffect(() => {
+  // Shortcuts must use the same picker preference as the visible menu,
+  // including the first frame after loading or saving settings.
+  useLayoutEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (
         dialog ||

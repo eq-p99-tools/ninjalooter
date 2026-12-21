@@ -2,6 +2,12 @@
 
 Use [Python at 98a7fab](https://github.com/eq-p99-tools/ninjalooter/tree/98a7fab81b8e3240ed90b81572378261ed3641a7) as the behavior reference. Preserve the decisions a raid leader can make, the messages they paste into EQ, and the data they take home. Layout, scheduling, storage internals and algorithms can change. Record any deliberate behavior change here with its rationale and a test.
 
+## Settings
+
+[settings.json](../crates/runtime/src/config/settings.json) defines the Settings dialog in display order. To add a standard control, put its INI key, label, kind and default in the appropriate page and block. Defaults are strings, including booleans and numbers. Integer fields require an inclusive maximum and can allow an empty value with `"optional": true`. Keep checkboxes together in their own block for the two-column layout. A block can include a heading and help text.
+
+Rust reads the same schema for defaults and numeric limits. Keys managed elsewhere, such as the log directory, stay in `OUTSIDE_DIALOG` in [schema.rs](../crates/runtime/src/config/schema.rs). The UI checks changed values across pages before saving so an invalid edit returns focus to the affected field. Rust validates the configuration again on load and save. [MenuDialogs.test.tsx](../src/MenuDialogs.test.tsx) checks the submitted keys and corrections across pages.
+
 ## Live raid and desktop comparison
 
 On Windows, use a checkout containing commit `98a7fab`, Rust, Node, pnpm, Edge and a Python environment with the dependencies from `pyproject.toml`. The Windows checks job runs the same suite. From the repository root in a fresh virtual environment run

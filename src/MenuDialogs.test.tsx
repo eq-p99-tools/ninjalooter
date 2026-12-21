@@ -509,6 +509,49 @@ it("selects every theme and both example alliances through the actual submenus",
   }
 });
 
+it("returns to invalid settings across pages and saves only corrected edits", async () => {
+  const { calls } = await mount();
+  button("Settings…");
+  dialogClick("Auction timing");
+  fill("Bid time in seconds", "1000000");
+  fill("Roll targets", "111,0");
+  dialogClick("Alert details");
+  fill("Alt cap in DKP", "-1");
+  dialogClick("Messages");
+  fill("Reminder", "Still open for {item}");
+
+  for (const [label, correction] of [
+    ["Bid time in seconds", "999999"],
+    ["Roll targets", "111, 222,"],
+    ["Alt cap in DKP", ""],
+  ]) {
+    dialogClick("Save");
+    const field = screen.getByLabelText(label);
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(within(screen.getByRole("dialog")).getByRole("alert")).toBeTruthy();
+    expect(calls.some(([cmd]) => cmd === "configure")).toBe(false);
+    fill(label, correction);
+    expect(field.hasAttribute("aria-invalid")).toBe(false);
+  }
+
+  dialogClick("Save");
+  await screen.findByText("Settings saved");
+  expect(calls.filter(([cmd]) => cmd === "configure")).toEqual([
+    [
+      "configure",
+      {
+        changes: {
+          min_bid_time: "999999",
+          numbers: "111, 222,",
+          "alerts.alt_reminder_dkp": "",
+          bid_message_reminder: "Still open for {item}",
+        },
+      },
+    ],
+  ]);
+});
+
 it("edits every checkbox, list and field in Settings and retries a rejected save", async () => {
   const { data, fail, calls } = await mount();
   button("Settings…");

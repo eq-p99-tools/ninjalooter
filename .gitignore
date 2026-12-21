@@ -27,6 +27,7 @@ version_info.txt
 !/package.json
 !/tsconfig.json
 !/data/raid_rules.json
+!/crates/runtime/src/config/settings.json
 !/src-tauri/tauri.conf.json
 /src-tauri/gen/
 !/ninjalooter/tests/fixtures/python_state.json
