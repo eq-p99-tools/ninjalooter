@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -9,6 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import type { Channel } from "@tauri-apps/api/core";
 import { App } from "./App";
 import { THEME_OPTIONS } from "./app/theme";
 import type { Snapshot } from "./raid";
@@ -264,6 +266,50 @@ it("toggles each Qt check and both channel submenus independently", async () => 
       );
     }
   }
+});
+
+it("themes exit and save errors without discarding the settings underneath", async () => {
+  const { calls } = await mount();
+  const { channel } = calls.find(
+    ([cmd]) => cmd === "register_exit_dialog",
+  )![1] as {
+    channel: Channel<string | null>;
+  };
+  const prompt = (message: string | null) =>
+    act(() => channel.onmessage(message));
+  button("Settings…");
+  fill("Theme", "kelethin");
+  dialogClick("Messages");
+  fill("Reminder", "Unsaved {item}");
+  prompt(null);
+  prompt(null);
+  const confirm = screen.getByRole("dialog", { name: "Confirm Exit" });
+  expect(confirm.classList.contains("raid-dialog")).toBe(true);
+  expect(document.documentElement.dataset.theme).toBe("kelethin");
+  expect(document.activeElement).toBe(within(confirm).getByText("Cancel"));
+  dialogClick("Cancel", "Confirm Exit");
+  expect((screen.getByLabelText("Reminder") as HTMLInputElement).value).toBe(
+    "Unsaved {item}",
+  );
+  prompt(null);
+  fireEvent(
+    screen.getByRole("dialog", { name: "Confirm Exit" }),
+    new Event("cancel", { cancelable: true }),
+  );
+  prompt(null);
+  dialogClick("OK", "Confirm Exit");
+  prompt("Disk full");
+  const failure = screen.getByRole("dialog", { name: "Could not save raid" });
+  expect(within(failure).getByText("Disk full")).toBeTruthy();
+  dialogClick("OK", "Could not save raid");
+  expect((screen.getByLabelText("Reminder") as HTMLInputElement).value).toBe(
+    "Unsaved {item}",
+  );
+  expect(calls.filter(([cmd]) => cmd === "answer_exit")).toEqual([
+    ["answer_exit", { confirmed: false }],
+    ["answer_exit", { confirmed: false }],
+    ["answer_exit", { confirmed: true }],
+  ]);
 });
 
 it("cycles the ambiguous File mnemonic, respects dialogs and dispatches Qt shortcuts", async () => {

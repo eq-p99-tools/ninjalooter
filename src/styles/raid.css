@@ -329,6 +329,12 @@ input[type="checkbox"] {
 .raid-dialog::backdrop {
   background: #0006;
 }
+.raid-dialog:has(> .prompt-message) {
+  width: min(360px, 88vw);
+}
+.prompt-message + .line .btn {
+  min-width: 75px;
+}
 .raid-dialog h2 {
   font-size: 1rem;
   margin: 0;

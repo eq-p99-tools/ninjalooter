@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod exit_dialog;
 mod replay_bounds;
 
 use anyhow::{ensure, Context, Result};
@@ -37,6 +38,7 @@ struct Desktop {
     writer: Arc<Mutex<()>>,
     // Only covers the log read and application of that batch, never UI or audio.
     reader: Arc<Mutex<()>>,
+    exit_dialog: Arc<Mutex<exit_dialog::ExitDialog>>,
     closed: Arc<AtomicBool>,
 }
 impl Desktop {
@@ -50,6 +52,7 @@ impl Desktop {
             update_pipe: Default::default(),
             writer: Default::default(),
             reader: Default::default(),
+            exit_dialog: Default::default(),
             closed: Default::default(),
         }
     }
@@ -728,7 +731,15 @@ fn main() {
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let d = w.state::<Desktop>();
+                let approved = d.exit_dialog.lock().unwrap().take_approval();
                 let result = d.try_exit(|| {
+                    if approved {
+                        return true;
+                    }
+                    if exit_dialog::show(w, &d, None) {
+                        // Cancel the OS close until the user answers in the webview.
+                        return false;
+                    }
                     rfd::MessageDialog::new()
                         .set_parent(w)
                         .set_title("Confirm Exit")
@@ -741,6 +752,9 @@ fn main() {
                     api.prevent_close();
                 }
                 if let Err(e) = result {
+                    if exit_dialog::show(w, &d, Some(format!("{e:#}"))) {
+                        return;
+                    }
                     rfd::MessageDialog::new()
                         .set_parent(w)
                         .set_title("Could not save raid")
@@ -767,6 +781,8 @@ fn main() {
             wiki,
             history,
             install,
+            exit_dialog::register_exit_dialog,
+            exit_dialog::answer_exit,
             exit_app
         ])
         .run(tauri::generate_context!());

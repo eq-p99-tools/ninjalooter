@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { THEME_OPTIONS } from "./app/theme";
 import { ThemeModeSchema } from "./ipc/schemas";
@@ -176,7 +176,8 @@ export function MenuBar({
     expand(-1);
     open(i);
   }
-  useEffect(() => {
+  // Keyboard navigation must be ready as soon as the menu is visible.
+  useLayoutEffect(() => {
     function key(e: globalThis.KeyboardEvent) {
       if (document.querySelector("dialog[open]")) return;
       const letter = e.key.toLowerCase();
@@ -202,7 +203,7 @@ export function MenuBar({
       window.removeEventListener("blur", close);
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (focusFirst.current && root >= 0) {
       focusFirst.current = false;
       bar.current

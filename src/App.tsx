@@ -7,7 +7,7 @@ import {
   useRef,
 } from "react";
 import { createPortal } from "react-dom";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useController } from "./useController";
 import "./styles/releases.css";
@@ -512,9 +512,52 @@ export function App() {
               <Settings key={dialog} close={close} previewTheme={preview} />
             )
           )}
+          <ExitDialog />
         </div>
       </RaidContext.Provider>
     </AppProviders>
+  );
+}
+
+// Keep this independent of the active editor. Canceling the OS close must
+// restore the dialog underneath, including any unsaved edits or theme preview.
+function ExitDialog() {
+  const [prompt, setPrompt] = useState<string | null>();
+  useEffect(() => {
+    const channel = new Channel<string | null>(setPrompt);
+    void invoke("register_exit_dialog", { channel }).catch((err) =>
+      console.warn("Using native exit dialogs", err),
+    );
+  }, []);
+  if (prompt === undefined) return null;
+  const answer = (confirmed: boolean) => {
+    setPrompt(undefined);
+    void invoke("answer_exit", { confirmed }).catch((error) =>
+      setPrompt(String(error)),
+    );
+  };
+  const confirm = prompt === null;
+  const close = () => (confirm ? answer(false) : setPrompt(undefined));
+  const title = confirm ? "Confirm Exit" : "Could not save raid";
+  return (
+    <Modal key={title} title={title} close={close}>
+      <p className="prompt-message">
+        {prompt ?? "Do you really want to close this application?"}
+      </p>
+      <div className="line end">
+        <Button
+          data-initial-focus={confirm ? undefined : true}
+          onClick={confirm ? () => answer(true) : close}
+        >
+          OK
+        </Button>
+        {confirm && (
+          <Button data-initial-focus variant="secondary" onClick={close}>
+            Cancel
+          </Button>
+        )}
+      </div>
+    </Modal>
   );
 }
 
