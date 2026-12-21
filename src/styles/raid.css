@@ -274,7 +274,7 @@
 .app-footer .btn {
   padding: 0.3rem 0.65rem;
 }
-.raid-box .btn-primary,
+.raid-box .btn-primary:not(.bidding *),
 .raid-dialog .btn-primary,
 .app-footer .btn-primary {
   color: white;
@@ -449,7 +449,7 @@ input[type="checkbox"] {
   overflow-y: auto;
   scrollbar-width: thin;
 }
-.panes .line .fill {
+.panes > .raid-box > .line > .fill {
   display: none;
 }
 .panes .line > * {
@@ -515,15 +515,6 @@ input[type="checkbox"] {
 }
 .raid-grid table[aria-label="Drops"] th:nth-child(4) {
   width: 11%;
-}
-.raid-grid table[aria-label$="auctions"] th:nth-child(3) {
-  width: 12%;
-}
-.raid-grid table[aria-label$="auctions"] th:nth-child(5) {
-  width: 10%;
-}
-.raid-grid table[aria-label$="auctions"] th:last-child {
-  width: 16%;
 }
 .raid-grid table[aria-label="Attendance logs"] th:first-child {
   width: 15%;
@@ -693,6 +684,62 @@ input[type="checkbox"] {
   font: inherit;
 }
 
-.raid-dialog .raid-grid table[aria-label="Ignored drops"] th:nth-child(3) {
+.bidding > .raid-box:not(:nth-of-type(2)) {
+  grid-template-columns: minmax(0, 1fr) 80px;
+}
+.bidding > .raid-box > .button-row {
+  gap: 6px;
+}
+.bidding > .raid-box > .button-row label {
+  font-size: 12px;
+}
+.bidding .data-table :is(th, td):first-child {
+  text-align: left;
   width: 30%;
+}
+.bidding table[aria-label="Drops"] :is(th, td):first-child {
+  width: 23%;
+}
+.bidding .data-table th:first-child .th-sort {
+  text-align: left;
+}
+.bidding .data-table td:is(:nth-child(4), :nth-child(5)),
+.bidding table[aria-label="Drops"] td:last-child,
+.bidding table[aria-label$="auctions"] td:is(:nth-child(2), :nth-child(3)) {
+  text-align: center;
+}
+
+.raid-grid .resize-column {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.bidding table[aria-label$="auctions"] th {
+  box-sizing: border-box;
+  padding-inline: 3px;
+}
+.bidding table[aria-label$="auctions"] th:nth-child(2) {
+  width: 13%;
+}
+.bidding table[aria-label$="auctions"] th:nth-child(3) {
+  width: 11%;
+}
+.bidding table[aria-label$="auctions"] th:nth-child(4) {
+  width: 10%;
+}
+.bidding table[aria-label$="auctions"] th:nth-child(5) {
+  width: 9%;
+}
+.bidding table[aria-label$="auctions"] th:last-child {
+  width: 15%;
+}
+.bidding table[aria-label="Historical auctions"] th:first-child {
+  width: 26%;
+}
+.bidding table[aria-label="Historical auctions"] th:last-child {
+  width: 18%;
 }

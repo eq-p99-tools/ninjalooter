@@ -7,6 +7,7 @@ import "../src/styles/raid.css";
 // Full rows under the header in the original Qt widgets with default splitters.
 // Pending, active, history, ticks, Creditt, Gratss, players, alliances, timers, class.
 const qt = {
+  "855x800": [8, 8, 7, 17, 5, 4, 29, 6, 42, 6],
   "960x800": [8, 8, 7, 17, 5, 4, 29, 6, 42, 6],
   "960x720": [7, 7, 6, 15, 4, 4, 26, 6, 37, 6],
   "1024x768": [7, 7, 7, 16, 5, 4, 28, 6, 40, 6],
@@ -129,6 +130,15 @@ function measure() {
       labels = [];
     for (const tab of [...tabs].slice(0, 5)) {
       flushSync(() => tab.click());
+      if (size === "855x800") {
+        for (const control of document.querySelectorAll(
+          ".bidding .th-sort, .panes .button-row, .nav-tabs",
+        )) {
+          if (control.scrollWidth > control.clientWidth + 1) {
+            failures.push(size + " clipped " + control.textContent);
+          }
+        }
+      }
       for (const grid of document.querySelectorAll(".raid-grid")) {
         labels.push(grid.querySelector("table").ariaLabel || "Timers");
         counts.push(capacity(grid));

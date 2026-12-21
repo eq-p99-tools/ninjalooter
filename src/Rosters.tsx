@@ -63,11 +63,10 @@ export function Population() {
   }
   const [draft, setDraft] = useState<{ name: string; value: string }>();
   const [selection, select] = useState("");
-  const current =
-    rows.find((r) => r.name === selection) ?? rows.find((r) => r.n) ?? rows[0];
+  const current = rows.find((r) => r.name === selection);
   return (
     <div className="panel population">
-      <Box title="Population count">
+      <Box title="Population Count">
         {control}
         <Players tick={{ players }} />
       </Box>
@@ -112,6 +111,7 @@ export function Population() {
             variant="secondary"
             disabled={!current?.n}
             onClick={() =>
+              current &&
               change(current.name, Math.floor(current.n / 2) - current.base)
             }
           >
@@ -120,7 +120,7 @@ export function Population() {
           <Button
             variant="secondary"
             disabled={!current?.n}
-            onClick={() => change(current.name, -current.base)}
+            onClick={() => current && change(current.name, -current.base)}
           >
             Zero
           </Button>
@@ -149,6 +149,7 @@ export function Overview() {
     view,
   } = useRaid();
   const { players, control } = useRoster("overview");
+  const [selected, select] = useState<Record<string, string>>({});
   const guilds = Array.from(
     new Set(Object.values(players).map((p) => p.guild || "None")),
   ).sort();
@@ -162,7 +163,7 @@ export function Overview() {
         .split(",")
         .map((c) => c.trim())
         .filter(Boolean),
-      ...included.map(([, p]) => p.class || "Unknown"),
+      ...included.map(([, p]) => p.class || "Unknown").sort(),
     ]),
   );
   return (
@@ -186,9 +187,9 @@ export function Overview() {
       </div>
       <div className="overview">
         {classes.map((c) => {
-          const members = included.filter(
-            ([, p]) => (p.class || "Unknown") === c,
-          );
+          const members = included
+            .filter(([, p]) => (p.class || "Unknown") === c)
+            .sort(([a], [b]) => a.localeCompare(b));
           return (
             <Box
               key={c}
@@ -198,16 +199,21 @@ export function Overview() {
                 <Grid
                   label={c}
                   rows={members}
+                  selected={selected[c]}
+                  select={([name]) => select({ ...selected, [c]: name })}
                   id={(r) => r[0]}
                   empty=""
                   columns={[
                     ["Player", (r) => r[0]],
                     ["Lvl", (r) => r[1].level || "—"],
-                    ["Guild", (r) => r[1].guild || "None"],
+                    ["Guild", (r) => r[1].guild || ""],
                   ]}
                 />
               ) : (
-                <div className="absent">No {c}s</div>
+                <div className="absent">
+                  No {c}
+                  {c.endsWith("s") ? "" : "s"}
+                </div>
               )}
             </Box>
           );
@@ -240,16 +246,39 @@ function Section({
     </section>
   );
 }
-function Deaths({ rows }: { rows: Kill[] }) {
+function Deaths({
+  rows,
+  selected,
+  select,
+}: {
+  rows: Kill[];
+  selected: string;
+  select: (id: string) => void;
+}) {
   return (
     <table className="data-table">
       <tbody>
-        {rows.map((k, i) => (
-          <tr key={i}>
-            <td>{k.time.slice(0, 19).replace("T", " ")}</td>
-            <td>{k.name}</td>
-          </tr>
-        ))}
+        {rows.map((k, i) => {
+          const id = JSON.stringify([k.time, k.name, k.zone, k.island, i]);
+          return (
+            <tr
+              key={id}
+              tabIndex={0}
+              aria-selected={id === selected}
+              className={id === selected ? "selected" : ""}
+              onClick={() => select(id)}
+              onKeyDown={(e) => {
+                if (e.key === " " || e.key === "Enter") {
+                  e.preventDefault();
+                  select(id);
+                }
+              }}
+            >
+              <td>{k.time.slice(0, 19).replace("T", " ")}</td>
+              <td>{k.name}</td>
+            </tr>
+          );
+        })}
       </tbody>
     </table>
   );
@@ -260,13 +289,18 @@ export function Timers() {
     act,
   } = useRaid();
   const [query, set] = useState("");
+  const [selected, select] = useState("");
   const [confirm, show] = useState(false);
   const rank = (zone: string) =>
     zone === "Plane of Sky" ? 0 : zone === "Unknown" ? 2 : 1;
   const zones = new Map<string, Kill[]>();
+  const filter = query.trim().toLowerCase();
   for (const k of raid.kills) {
     const zone = k.island != null ? "Plane of Sky" : k.zone || "Unknown";
-    if (!(zone + " " + k.name).toLowerCase().includes(query.toLowerCase()))
+    if (
+      !zone.toLowerCase().includes(filter) &&
+      !k.name.toLowerCase().includes(filter)
+    )
       continue;
     if (!zones.has(zone)) zones.set(zone, []);
     zones.get(zone)!.push(k);
@@ -298,11 +332,7 @@ export function Timers() {
         {[...zones]
           .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
           .map(([zone, rows]) => (
-            <Section
-              key={zone}
-              name={zone + " (" + rows.length + ")"}
-              path={zone}
-            >
+            <Section key={zone} name={zone} path={zone}>
               {zone === "Plane of Sky" ? (
                 Array.from(new Set(rows.map((k) => k.island)))
                   .sort((a, b) => (a ?? 100) - (b ?? 100))
@@ -314,18 +344,22 @@ export function Timers() {
                         path={zone + "/" + label}
                         name={label}
                       >
-                        <Deaths rows={rows.filter((k) => k.island === n)} />
+                        <Deaths
+                          selected={selected}
+                          select={select}
+                          rows={rows.filter((k) => k.island === n)}
+                        />
                       </Section>
                     );
                   })
               ) : (
-                <Deaths rows={rows} />
+                <Deaths selected={selected} select={select} rows={rows} />
               )}
             </Section>
           ))}
         {!zones.size && (
           <div className="empty-line">
-            {query ? "No matching timers." : "Waiting for recorded kills."}
+            {filter ? "No matching timers." : "Waiting for recorded kills."}
           </div>
         )}
       </div>

@@ -32,7 +32,9 @@ export function FilePicker({
   choose: (path: string) => void;
   close: () => void;
 }) {
-  const [target, go] = useState<string>();
+  // Navigating to the same path again must retry a failed listing.
+  const [target, navigate] = useState<{ folder: string }>();
+  const go = (folder: string) => navigate({ folder });
   const [path, setPath] = useState("");
   const [listing, set] = useState<Listing>();
   const [name, select] = useState("");
@@ -43,7 +45,10 @@ export function FilePicker({
     let active = true;
     working(true);
     fail("");
-    invoke<Listing>("browse_directory", { kind, folder: target ?? null })
+    invoke<Listing>("browse_directory", {
+      kind,
+      folder: target?.folder ?? null,
+    })
       .then((next) => {
         if (!active) return;
         set(next);
@@ -68,6 +73,10 @@ export function FilePicker({
     if (!listing || busy) return;
     if (kind === "directory") {
       choose(path);
+      return;
+    }
+    if (path !== listing.folder) {
+      fail("Open the folder with Go before choosing a file.");
       return;
     }
     if (

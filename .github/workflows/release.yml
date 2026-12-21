@@ -354,7 +354,7 @@ jobs:
       contents: write
     steps:
       # Fetch only the Markdown at the validated commit. No checkout or execution of repository code.
-      - name: Apply the full changelog to this unpublished draft
+      - name: Set the version-only title and full changelog on this unpublished draft
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE: ${{ needs.validate-tag.outputs.source }}
@@ -366,7 +366,8 @@ jobs:
           repo = os.environ["GITHUB_REPOSITORY"]
           source = os.environ["SOURCE"]
           tag = os.environ["GITHUB_REF_NAME"]
-          version = os.environ["VERSION"].split("-")[0]
+          title = os.environ["VERSION"]
+          version = title.split("-", 1)[0]
           base = f"https://github.com/{repo}"
           build = f"{base}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
 
@@ -384,12 +385,14 @@ jobs:
                     r["target_commitish"] == source]
           path = f"releases/{draft['id']}"
           # Omitting tag_name on an edit can detach a draft from its existing tag.
-          payload = json.dumps({"body": body, "tag_name": tag})
+          payload = json.dumps({"name": title, "body": body, "tag_name": tag})
           updated = json.loads(api(path, "--method", "PATCH", "--input", "-", payload=payload))
-          for key in ("tag_name", "target_commitish", "draft", "prerelease", "name"):
+          for key in ("tag_name", "target_commitish", "draft", "prerelease"):
               if updated[key] != draft[key]:
                   raise SystemExit(f"Unexpected change to {key}")
+          if updated["name"] != title:
+              raise SystemExit("Release title mismatch")
           if updated["body"] != body:
               raise SystemExit("Changelog mismatch")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
-              print(f"Verified [draft {tag}]({updated['html_url']}) with cumulative release notes.", file=out)
+              print(f"Verified [draft {title}]({updated['html_url']}) with cumulative release notes.", file=out)

@@ -53,7 +53,7 @@ impl Engine {
         if WHO_START.is_match(body) {
             self.who = Some(Default::default());
         } else if let Some(end) = WHO_END.captures(body) {
-            let Some(players) = self.who.take() else {
+            let Some(mut players) = self.who.take() else {
                 return;
             };
             let zone = (!end[1].eq_ignore_ascii_case("EverQuest")).then(|| end[1].to_owned());
@@ -61,6 +61,8 @@ impl Engine {
                 self.raid.zone.clone_from(&zone);
             }
             self.raid.last_who.clone_from(&players);
+            // Qt sorts a new attendance snapshot once. Manual additions follow it.
+            players.sort_keys();
             self.raid.ticks.push(Attendance {
                 id: crate::id(),
                 name: String::new(),

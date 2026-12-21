@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 aho-corasick = "1"
+indexmap = { version = "2", features = ["serde"] }
 jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }
 regex = "1"
 serde.workspace = true

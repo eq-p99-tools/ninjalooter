@@ -12,7 +12,7 @@
     "windows": [{
       "label": "main",
       "title": "NinjaLooter EQ Raid Manager",
-      "width": 960, "height": 800, "minWidth": 720, "minHeight": 540,
+      "width": 855, "height": 800, "minWidth": 720, "minHeight": 540,
       "resizable": true
     }],
     "security": {
@@ -20,6 +20,10 @@
         "identifier": "main-window",
         "windows": ["main"],
         "permissions": ["core:default", "core:window:allow-set-theme"]
+      }, {
+        "identifier": "detail-windows",
+        "windows": ["detail-*"],
+        "permissions": ["core:event:default", "core:window:allow-set-theme", "core:window:allow-destroy"]
       }],
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
     }

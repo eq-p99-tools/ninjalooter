@@ -182,7 +182,7 @@ fn add_player(raid: &mut Raid, cfg: &Config, tick: &str, name: &str, replace: &s
             "Player to replace is absent"
         );
         if old != name {
-            tick.players.remove(&old);
+            tick.players.shift_remove(&old);
         }
     }
     tick.players.entry(name).or_insert(p);
@@ -330,7 +330,7 @@ pub fn apply(
                 .context("Missing auction")?;
             ensure!(
                 previous == a.entries,
-                "A live bid arrived. Reopen the editor to review the latest entries."
+                "A live bid arrived. Review the latest entries and try again."
             );
             let mut seen = std::collections::HashSet::new();
             for (name, value) in &mut entries {
@@ -354,7 +354,7 @@ pub fn apply(
         }
         Name { id, name } => {
             let i = find!(raid.ticks, id, id);
-            raid.ticks[i].name = name.trim().into();
+            raid.ticks[i].name = export::tick_name(&name);
         }
         DeleteTick { id } => {
             let i = find!(raid.ticks, id, id);
@@ -373,7 +373,7 @@ pub fn apply(
             let i = find!(raid.ticks, id, id);
             raid.ticks[i]
                 .players
-                .remove(&player)
+                .shift_remove(&player)
                 .context("Unknown player")?;
         }
         Credit {

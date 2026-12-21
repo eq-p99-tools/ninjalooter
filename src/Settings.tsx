@@ -3,14 +3,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { THEME_OPTIONS } from "./app/theme";
 import { Button } from "./components";
-import {
-  channels,
-  Modal,
-  useRaid,
-  yes,
-  type Options,
-  type Alliance,
-} from "./raid";
+import { channels, Modal, useRaid, yes, type Options } from "./raid";
 
 const flags: Record<string, string> = {
   "theme.native_file_dialogs": "Use native file dialogs",
@@ -72,27 +65,18 @@ function list(value: string) {
     .map((s) => s.trim())
     .filter(Boolean);
 }
-function encode(rows: Alliance[]) {
-  return rows.map((r) => r.name + ":" + r.guilds.join(",") + ";").join("");
-}
 export function Settings({
-  title,
   close,
   previewTheme,
 }: {
-  title: "Settings" | "Alliances";
   close: () => void;
   previewTheme: (theme: string) => void;
 }) {
-  const [section, select] = useState<Page>("Options");
-  const page = title === "Alliances" ? title : section;
+  const [page, select] = useState<Page>("Options");
   const { data, config, error, notice } = useRaid();
   const [sound, pick] = useState<string>();
   const [initial] = useState(data.options);
   const [opts, set] = useState(initial);
-  const [rows, edit] = useState(
-    data.alliances.map((r) => ({ name: r.name, guilds: r.guilds.join(", ") })),
-  );
   const [busy, working] = useState(false);
   const put = (k: string, v: string) => set((prev) => ({ ...prev, [k]: v }));
   function flagsFor(...names: string[]) {
@@ -146,38 +130,11 @@ export function Settings({
       </div>
     );
   }
-  function move(i: number, delta: number) {
-    const next = rows.slice();
-    next.splice(i + delta, 0, ...next.splice(i, 1));
-    edit(next);
-  }
   async function save() {
+    if (busy) return;
     const changes = Object.fromEntries(
       Object.entries(opts).filter(([k, v]) => v !== initial[k]),
     );
-    if (page === "Alliances") {
-      const alliances = rows.map((r) => ({
-        name: r.name.trim(),
-        guilds: list(r.guilds),
-      }));
-      const names = alliances.map((a) => a.name);
-      const guilds = alliances.flatMap((a) => a.guilds);
-      if (
-        !names.length ||
-        alliances.some((r) => !r.name || !r.guilds.length) ||
-        [...names, ...guilds].some((v) => /[:;,]/.test(v)) ||
-        new Set(names).size !== names.length ||
-        new Set(guilds).size !== guilds.length
-      ) {
-        error(
-          "Give each alliance a unique name and at least one guild. Each guild can belong to only one alliance. Avoid commas, colons and semicolons in names.",
-        );
-        return;
-      }
-      changes.alliances =
-        encode(alliances) === encode(data.shipped) ? "" : encode(alliances);
-      changes.extra_alliances = "";
-    }
     working(true);
     const ok = await config(changes);
     working(false);
@@ -187,35 +144,38 @@ export function Settings({
     }
   }
   return (
-    <Modal title={title} close={close} busy={busy}>
+    <Modal title="Settings" close={close} busy={busy}>
       <form
-        className={title === "Settings" ? "settings-form" : "fields"}
+        className="settings-form"
         onSubmit={(e) => {
           e.preventDefault();
           void save();
         }}
       >
-        {title === "Settings" && (
-          <nav className="settings-nav" aria-label="Settings sections">
-            {Object.entries(groups).map(([name, pages]) => (
-              <div key={name}>
-                <strong>{name}</strong>
-                {pages.map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    disabled={busy}
-                    aria-current={page === p ? "page" : undefined}
-                    onClick={() => select(p)}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
-            ))}
-          </nav>
-        )}
-        <div className="fields settings-page" key={page}>
+        <nav className="settings-nav" aria-label="Settings sections">
+          {Object.entries(groups).map(([name, pages]) => (
+            <div key={name}>
+              <strong>{name}</strong>
+              {pages.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  disabled={busy}
+                  aria-current={page === p ? "page" : undefined}
+                  onClick={() => select(p)}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <fieldset
+          className="fields settings-page"
+          key={page}
+          disabled={busy}
+          style={{ minWidth: 0, margin: 0 }}
+        >
           {page === "Options" && (
             <>
               <strong>Appearance</strong>
@@ -350,7 +310,7 @@ export function Settings({
                   <label className="fill">
                     {title}
                     <input
-                      value={opts[k]}
+                      value={opts[k] ?? ""}
                       onChange={(e) => put(k, e.target.value)}
                     />
                   </label>
@@ -372,94 +332,7 @@ export function Settings({
               ))}
             </>
           )}
-          {page === "Alliances" && (
-            <>
-              <p>
-                Set roll order from top to bottom. Separate guilds with commas.
-              </p>
-              {rows.map((r, i) => (
-                <div key={i} className="line alliance">
-                  <input
-                    aria-label="Alliance name"
-                    required
-                    value={r.name}
-                    onChange={(e) =>
-                      edit(
-                        rows.map((v, j) =>
-                          i === j ? { ...v, name: e.target.value } : v,
-                        ),
-                      )
-                    }
-                  />
-                  <input
-                    aria-label="Guilds"
-                    required
-                    className="fill"
-                    value={r.guilds}
-                    onChange={(e) =>
-                      edit(
-                        rows.map((v, j) =>
-                          i === j ? { ...v, guilds: e.target.value } : v,
-                        ),
-                      )
-                    }
-                  />
-                  <Button
-                    disabled={!i}
-                    variant="secondary"
-                    aria-label="Move up"
-                    onClick={() => move(i, -1)}
-                  >
-                    ↑
-                  </Button>
-                  <Button
-                    disabled={i === rows.length - 1}
-                    variant="secondary"
-                    aria-label="Move down"
-                    onClick={() => move(i, 1)}
-                  >
-                    ↓
-                  </Button>
-                  <Button
-                    variant="danger"
-                    onClick={() => edit(rows.filter((_, j) => i !== j))}
-                  >
-                    Remove
-                  </Button>
-                </div>
-              ))}
-              <div className="line">
-                <Button
-                  variant="secondary"
-                  onClick={() => edit([...rows, { name: "", guilds: "" }])}
-                >
-                  Add alliance
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() =>
-                    edit(
-                      data.shipped.map((a) => ({
-                        name: a.name,
-                        guilds: a.guilds.join(", "),
-                      })),
-                    )
-                  }
-                >
-                  Restore defaults
-                </Button>
-              </div>
-              <details>
-                <summary>Compare with defaults</summary>
-                {data.shipped.map((r) => (
-                  <p key={r.name}>
-                    <strong>{r.name}</strong> · {r.guilds.join(", ")}
-                  </p>
-                ))}
-              </details>
-            </>
-          )}
-        </div>
+        </fieldset>
         <div className="line end">
           <Button variant="secondary" disabled={busy} onClick={close}>
             Cancel

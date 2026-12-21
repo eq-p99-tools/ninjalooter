@@ -55,7 +55,7 @@ Run `pnpm install --frozen-lockfile`, `pnpm run check` and `pnpm test` for the U
 
 ## Tab comparison
 
-Compare the two apps in dark mode at 960 × 800 using separate copies of the same Python save. The Windows comparison used a 25-player roster with three attendance snapshots, three pending drops, two active auctions, two awards and four kills. The Rust app adds a persistent status bar and keeps the Qt menus across the top. The footer’s **Settings…** button opens additional settings.
+Launch each app in dark mode with its own directory, INI and copy of the same Python save. Measure the untouched startup size first. Both clients should open at 855 × 800 logical pixels. The Windows comparison used a 25-player roster with three attendance snapshots, three pending drops, two active auctions, two awards and four kills. The Rust app adds a persistent status bar and keeps the Qt menus across the top. The footer’s **Settings…** button opens additional settings.
 
 - Bidding and Attendance Logs keep the three vertically stacked tables, draggable dividers and actions on the right. Double-click a divider to reset the proportions. Bidding colors active rows by remaining time and shows completion times in history.
 - Population Rolls keeps the roster beside the adjustments. The preview includes zero-count alliances, the total and each roll range. Raid Overview uses three columns at the default width and shows empty classes. Player names initially sort in ascending order.
@@ -64,9 +64,9 @@ Compare the two apps in dark mode at 960 × 800 using separate copies of the sam
 
 ### Table capacity
 
-Run `node scripts/check-rows.mjs` from the repository root after installing the UI dependencies. It uses Edge on Windows and Chromium elsewhere. Set `CHROMIUM` to override the executable. The test renders the raid tabs with synthetic data, default dividers and a separate browser profile. It counts complete rows below the sticky headers, including zone and island rows in Time of Death Tracking. It checks 720 × 634, 960 × 720, 960 × 800, 1024 × 768, 1280 × 900 and 1280 × 1024.
+Run `node scripts/check-rows.mjs` from the repository root after installing the UI dependencies. It uses Edge on Windows and Chromium elsewhere. Set `CHROMIUM` to override the executable. The test renders the raid tabs with synthetic data, default dividers and a separate browser profile. It counts complete rows below the sticky headers, including zone and island rows in Time of Death Tracking. It checks 720 × 634, 855 × 800, 960 × 720, 960 × 800, 1024 × 768, 1280 × 900 and 1280 × 1024.
 
-The Qt reference uses the table viewport height divided by the row height, rounded down. At 960 × 800 on Windows the Qt rows were 22 px and the timer tree rows were 16 px.
+The Qt reference uses the table viewport height divided by the row height, rounded down. The 855 × 800 and 960 × 800 Windows runs produced the same counts in both implementations. RC2 was measured at 960 × 800 only. The Qt rows were 22 px and the timer tree rows were 16 px.
 
 | Table | Qt | RC2 | Updated |
 | --- | ---: | ---: | ---: |
@@ -76,11 +76,22 @@ The Qt reference uses the table viewport height divided by the row height, round
 | Time of Death Tracking | 42 | 26 | 43 |
 | Raid Overview per class | 6 | 5 | 6 |
 
+## Interaction comparisons
+
+Use Python `master` at `98a7fab` as the behavior reference. Exercise the visible controls with synthetic raid data, then compare what the user can observe, including the text copied, exports and state after restart. Check child windows and canceled or rejected edits separately. An assertion about a mocked command only checks what the UI requested.
+
+| Checks | Coverage |
+| --- | --- |
+| [Bidding and child windows](parity-bidding.md) | Shared Qt and React bid examples, controls, native Windows checks and differences |
+| [Attendance and rosters](parity-attendance.md) | Attendance Record, messages, replay, population, timers and overview |
+| [Menus and dialogs](parity-menus.md) | Options, shortcuts, file actions, alliances, settings, logs and updates |
+| [Runtime](parity-runtime.md) | All 20 raid action variants, persistence, export and migration |
+
 ## Desktop checks
 
 Use `cargo test --workspace --locked` for the replay, recovery, log switching and update regressions. The Windows process test launches copies of its own test binary in temporary directories. It checks both a successful installation and rejection of changed staged bytes. No installed copy is replaced.
 
-The monitor captures its read position and directory before doing filesystem work. It discards results from a previous raid or directory. Per-file offsets advance only on reads. Autosaves take a snapshot under the session lock and write it after releasing the lock. A separate writer lock serializes autosaves with raid replacement, replay commits and shutdown. Acquire the writer lock first whenever both locks are required.
+The monitor captures its read position and directory before doing filesystem work. It discards results from a previous raid or directory. Per-file offsets advance only on reads. Autosaves take a snapshot under the session lock and write it after releasing the lock. A separate writer lock serializes autosaves with raid replacement, replay commits and shutdown. On exit, wait for any in-flight monitor read before taking the writer lock. Take the writer lock before the session lock when both are required.
 
 Replay verifies the scanned byte prefix during import. Timestamped class and guild observations let imports fill missing player data without overwriting a newer live observation. For older saves NinjaLooter infers observation times from stored ticks where possible.
 
@@ -118,9 +129,11 @@ Check the four top-level menus, all three Bidding submenus and the tray against 
 
 ## Release contract
 
+Release titles use the full version without the leading `v` or app name. For example, tag `v2.0.0-rc.4` gets the title `2.0.0-rc.4`, and tag `v2.0.0` gets `2.0.0`.
+
 [Rust and UI checks](../.github/workflows/checks.yml) runs on pull requests and pushes to the development branch with read-only repository access. It tests on Windows, Linux and macOS and compares Windows table capacity with Qt. It has no signing or draft jobs.
 
-Keep one cumulative changelog per release in `docs/releases/X.Y.Z.md`. Start with the changes since the last stable release. For each RC, add user-facing changes and correct obsolete details in that same file. Keep both headings and the full set of notes so any candidate can stand alone. After the shared draft job, the caller reads this file from the validated commit and appends that candidate's source and build links. Changes to draft text on GitHub should be copied back to this file before the next tag.
+Keep one cumulative changelog per release in `docs/releases/X.Y.Z.md`. Compare against the last stable release. Skip fixes that only restore behavior from the Python app or correct a regression introduced in an earlier candidate. For each RC, add user-facing changes and correct obsolete details in that same file. Keep both headings and the full set of notes so any candidate can stand alone. After the shared draft job, the caller reads this file from the validated commit and appends that candidate's source and build links. Changes to draft text on GitHub should be copied back to this file before the next tag.
 
 [The release caller](../.github/workflows/release.yml) delegates validation and draft creation to the pinned shared workflows. Rust tags use `vX.Y.Z` or `vX.Y.Z-rc.N` with major version 2 or higher. The workspace version must match the tag without the leading v. The remote source branch is rust while the default branch is master or rust, then main after that transition. Coordinate tags, branch changes and publication with Adam.
 

@@ -57,7 +57,7 @@ function fixture(): Snapshot {
   };
   return {
     revision: 1,
-    version: "2.0.0-rc.3",
+    version: "2.0.0-rc.4",
     time,
     log: null,
     error: null,
@@ -174,6 +174,7 @@ it("keeps named zero rolls visible when filtering rots and copies the right awar
   expect(history.getByText("Bill")).toBeTruthy();
   expect(history.getByText("0")).toBeTruthy();
   expect(history.queryByText("ROT")).toBeNull();
+  fireEvent.click(history.getByText("Bill"));
   fireEvent.click(button("Copy Text"));
   await waitFor(() => expect(calls).toEqual([{ type: "copy", id: "one" }]));
   fireEvent.click(screen.getByLabelText("Hide Rots"));
@@ -245,7 +246,7 @@ it("orders expired auctions by start time and cycles history back to completion 
     await screen.findByRole("table", { name: "Active auctions" }),
   );
   expect(active.getAllByRole("row")[1].textContent).toContain("Copper Disc");
-  expect(active.getAllByText("0:00")).toHaveLength(2);
+  expect(active.getAllByText("0s")).toHaveLength(2);
   expect(active.getAllByRole("row")[1].classList.contains("ending")).toBe(true);
   const history = within(
     screen.getByRole("table", { name: "Historical auctions" }),

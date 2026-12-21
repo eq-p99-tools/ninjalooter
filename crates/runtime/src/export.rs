@@ -52,27 +52,41 @@ fn message(m: &Message, cfg: &Config) -> String {
         m.raw.clone()
     }
 }
-fn unique(request: &str, used: &mut HashSet<String>) -> String {
-    let clean = request
+// The Qt tick editor capped names at 32 characters before replacing separators.
+// The worksheet itself has a separate 31-character limit.
+pub(crate) fn tick_name(request: &str) -> String {
+    request
+        .chars()
+        .take(32)
+        .collect::<String>()
         .replace(['[', ']', ':', '?', '/', '\\'], "-")
-        .replace('*', "");
+        .replace('*', "")
+}
+fn unique(request: &str, used: &mut HashSet<String>) -> String {
+    let clean = tick_name(request);
     let clean = clean.trim_matches(['\'', ' ']);
     let base = if clean.is_empty() || clean.eq_ignore_ascii_case("history") {
         "Tick"
     } else {
         clean
     };
-    for i in 1.. {
-        let suffix = if i == 1 {
-            String::new()
-        } else {
-            format!(" {i}")
-        };
-        let mut name = base.chars().take(31 - suffix.len()).collect::<String>();
-        name.truncate(name.trim_end_matches('\'').len());
-        name += &suffix;
-        if used.insert(name.to_lowercase()) {
-            return name;
+    let mut name: String = base.chars().take(31).collect();
+    name.truncate(name.trim_end_matches('\'').len());
+    if used.insert(name.to_lowercase()) {
+        return name;
+    }
+    // Repeated numbered ticks advance the number, e.g. Sky 1, Sky 2, Sky 3.
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let (prefix, first) = match name[stem.len()..].parse::<u64>() {
+        Ok(n) => (stem.to_owned(), u128::from(n) + 1),
+        Err(_) => (format!("{name} "), 2),
+    };
+    for i in first.. {
+        let suffix = i.to_string();
+        let mut candidate = prefix.chars().take(31 - suffix.len()).collect::<String>();
+        candidate += &suffix;
+        if used.insert(candidate.to_lowercase()) {
+            return candidate;
         }
     }
     unreachable!()
@@ -244,11 +258,19 @@ pub fn excel(r: &Raid, cfg: &Config) -> Result<Vec<u8>> {
             s.write_string(i as u32 + 1, 0, message(m, cfg))?;
         }
     }
-    let mut used = HashSet::new();
+    let mut attendance_counts = std::collections::HashMap::new();
     for tick in r.ticks.iter().filter(|t| !t.players.is_empty()) {
+        let time = sheet_time(tick.time, cfg);
+        let count = attendance_counts.entry(time.clone()).or_insert(0usize);
+        let title = if *count == 0 {
+            time
+        } else {
+            format!("{time} ({count})")
+        };
+        *count += 1;
         let s = table(
             &mut book,
-            &unique(&sheet_time(tick.time, cfg), &mut used),
+            &title,
             &["name", "level", "class", "guild"],
             tick.players.len(),
         )?;

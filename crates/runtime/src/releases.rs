@@ -60,10 +60,8 @@ fn parse(tag: &str) -> Option<Version> {
     Some(v)
 }
 fn select(releases: Vec<Release>, current: &Version, suffix: &str) -> History {
-    let mut news = History {
-        notes: vec![],
-        update: None,
-    };
+    let mut notes = vec![];
+    let mut update = None;
     let mut best = current.clone();
     for release in releases {
         if release.draft {
@@ -71,10 +69,13 @@ fn select(releases: Vec<Release>, current: &Version, suffix: &str) -> History {
         }
         let tag = release.tag_name;
         let Some(version) = parse(&tag) else { continue };
-        news.notes.push(Notes {
-            tag: tag.clone(),
-            body: release.body.unwrap_or_default(),
-        });
+        notes.push((
+            version.clone(),
+            Notes {
+                tag: tag.clone(),
+                body: release.body.unwrap_or_default(),
+            },
+        ));
         if (current.pre.is_empty() && (release.prerelease || !version.pre.is_empty()))
             || version.cmp_precedence(&best) != Ordering::Greater
         {
@@ -95,13 +96,18 @@ fn select(releases: Vec<Release>, current: &Version, suffix: &str) -> History {
             continue;
         };
         best = version;
-        news.update = Some(Update {
+        update = Some(Update {
             tag,
             filename,
             digest: digest.into(),
         });
     }
-    news
+    // As in Qt, a backported release must not displace newer versions in Changelog.
+    notes.sort_by(|a, b| b.0.cmp_precedence(&a.0));
+    History {
+        notes: notes.into_iter().map(|(_, note)| note).collect(),
+        update,
+    }
 }
 pub fn fetch() -> Result<History> {
     let remote = http()?
@@ -376,17 +382,109 @@ mod tests {
             .is_none());
     }
     #[test]
+    fn changelog_and_update_use_separate_eligibility_rules() {
+        let releases = || {
+            serde_json::from_value(serde_json::json!([
+                {"tag_name":"v1.18.5-rc5","draft":false,"prerelease":true,"assets":[]},
+                {"tag_name":"bad","draft":false,"prerelease":false,"assets":[]},
+                {"tag_name":"v3.0.0","draft":true,"prerelease":false,"assets":[]},
+                {"tag_name":"v2.0.0","draft":false,"prerelease":false,"body":"Full notes","assets":[
+                    {"name":"ninjalooter-2.0.0.zip","digest":"sha256:windows"},
+                    {"name":"ninjalooter-2.0.0-universal.dmg","digest":"sha256:mac"},
+                    {"name":"ninjalooter-2.0.0-x86_64.AppImage","digest":"sha256:linux"},
+                    {"name":"SHA256SUMS"}]},
+                {"tag_name":"v2.0.1","draft":false,"prerelease":false,"assets":[
+                    {"name":"ninjalooter-2.0.1.zip","digest":"sha256:no-sums"}]},
+                {"tag_name":"v2.0.2","draft":false,"prerelease":false,"assets":[
+                    {"name":"ninjalooter-2.0.2.zip","digest":null},{"name":"SHA256SUMS"}]},
+                {"tag_name":"v2.0.3","draft":false,"prerelease":false,"assets":[
+                    {"name":"other.zip","digest":"sha256:other"},{"name":"SHA256SUMS"}]},
+                {"tag_name":"v2.0.0-rc.10","draft":false,"prerelease":true,"assets":[]}
+            ]))
+            .unwrap()
+        };
+        for (suffix, digest) in [
+            (".zip", "windows"),
+            ("-universal.dmg", "mac"),
+            ("-x86_64.AppImage", "linux"),
+        ] {
+            let news = select(releases(), &parse("v2.0.0-rc.10+console").unwrap(), suffix);
+            let update = news.update.unwrap();
+            assert_eq!(update.tag, "v2.0.0");
+            assert_eq!(update.digest, digest);
+            assert_eq!(
+                news.notes
+                    .iter()
+                    .map(|n| n.tag.as_str())
+                    .collect::<Vec<_>>(),
+                [
+                    "v2.0.3",
+                    "v2.0.2",
+                    "v2.0.1",
+                    "v2.0.0",
+                    "v2.0.0-rc.10",
+                    "v1.18.5-rc5"
+                ]
+            );
+            assert_eq!(news.notes[3].body, "Full notes");
+        }
+    }
+
+    #[test]
+    fn appimage_and_dmg_require_both_digests_and_the_expected_format() {
+        let mut dmg = vec![0; 1024];
+        dmg[512..516].copy_from_slice(b"koly");
+        for (suffix, mut payload, marker) in [
+            ("-universal.dmg", dmg, 512),
+            ("-x86_64.AppImage", b"\x7fELF\0\0\0\0AI\x02".to_vec(), 8),
+        ] {
+            let mut info = Update {
+                tag: "v2.0.0-rc.4".into(),
+                filename: format!("ninjalooter-2.0.0-rc.4{suffix}"),
+                digest: format!("{:x}", Sha256::digest(&payload)),
+            };
+            let sums = format!("{}  {}\r\n", info.digest, info.filename);
+            assert_eq!(
+                checked_payload(&info, payload.clone(), &sums).unwrap(),
+                payload
+            );
+            assert!(checked_payload(
+                &info,
+                payload.clone(),
+                &sums.replace(&info.filename, "wrong")
+            )
+            .is_err());
+            payload[marker] = 0;
+            let changed = format!("{:x}", Sha256::digest(&payload));
+            let sums = format!("{changed}  {}", info.filename);
+            let err = checked_payload(&info, payload.clone(), &sums).unwrap_err();
+            assert!(err.to_string().contains("checksum mismatch"));
+            info.digest = changed;
+            let err = checked_payload(&info, payload, &sums).unwrap_err();
+            assert!(err.to_string().contains("Invalid"));
+        }
+    }
+
+    #[test]
     fn exact_verified_payload_only() {
-        for name in [
-            "ninjalooter-2.0.0.exe",
-            "../ninjalooter-2.0.0.exe",
-            "other.exe",
+        let exe = "ninjalooter-2.0.0.exe";
+        for (name, data, extra, accepted) in [
+            (exe, "MZexample", false, true),
+            ("../ninjalooter-2.0.0.exe", "MZexample", false, false),
+            ("other.exe", "MZexample", false, false),
+            (exe, "plain text", false, false),
+            (exe, "MZexample", true, false),
         ] {
             let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
             writer
                 .start_file(name, zip::write::SimpleFileOptions::default())
                 .unwrap();
-            writer.write_all(b"MZexample").unwrap();
+            writer.write_all(data.as_bytes()).unwrap();
+            if extra {
+                writer
+                    .start_file("notes.txt", zip::write::SimpleFileOptions::default())
+                    .unwrap();
+            }
             let bytes = writer.finish().unwrap().into_inner();
             let info = Update {
                 tag: "v2.0.0".into(),
@@ -397,7 +495,7 @@ mod tests {
             assert_eq!(
                 checked_payload(&info, bytes, &format!("{}  {}", info.digest, info.filename))
                     .is_ok(),
-                name == "ninjalooter-2.0.0.exe"
+                accepted
             );
         }
     }

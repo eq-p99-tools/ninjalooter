@@ -69,7 +69,8 @@ pub struct Player {
     pub guild: Option<String>,
 }
 
-pub type Roster = BTreeMap<String, Player>;
+/// Copy Tick and both exports keep the saved order, including manual additions.
+pub type Roster = indexmap::IndexMap<String, Player>;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Attendance {

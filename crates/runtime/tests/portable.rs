@@ -85,6 +85,53 @@ fn migration_preserves_zero_and_old_player_records_and_never_writes_the_source()
 }
 
 #[test]
+fn migrate_ignored_pending_rolls_and_layout_then_reject_ambiguous_or_newer_saves() {
+    let dir = tempdir().unwrap();
+    let legacy = dir.path().join("state.json");
+    let drop = |id: &str| {
+        json!({
+            "uuid":id, "name":"Copper Disc","reporter":"Jim",
+            "timestamp":"Sun Aug 16 22:46:32 2020","min_dkp_override":13
+        })
+    };
+    let old = json!({
+        "PENDING_AUCTIONS":[drop("pending")],
+        "IGNORED_AUCTIONS":[drop("ignored")],
+        "ACTIVE_AUCTIONS":{"roll":{"json_type":"RandomAuction","number":1111,
+            "rolls":{"Zoe":80,"Amy":80},"item":drop("roll"),"start_time":"2020-08-16T22:46:33"}},
+        "TAB_SELECTION":7,"ACTIVE_SASH_POS":140,
+        "RAID_OVERVIEW_GUILDS_ENABLED_CACHE":{"Castle":false},
+        "KILL_TIMER_SECTIONS_EXPANDED_CACHE":{"Plane of Sky":true}
+    });
+    fs::write(&legacy, old.to_string()).unwrap();
+    let mut session = Session::open(dir.path().into()).unwrap();
+    session
+        .act(Action::Restore {
+            id: "ignored".into(),
+        })
+        .unwrap();
+    session.flush().unwrap();
+    let loaded = Save::load(dir.path()).unwrap();
+    assert_eq!(loaded.raid.pending[1].id, "ignored");
+    assert_eq!(loaded.raid.pending[1].minimum, Some(13));
+    assert_eq!(loaded.raid.active[0].highest(), [("Zoe", 80), ("Amy", 80)]);
+    assert_eq!(loaded.view["tab"], 7);
+    assert_eq!(loaded.view["activeHeight"], 140);
+    assert_eq!(loaded.view["guilds"]["Castle"], false);
+    assert_eq!(loaded.view["expanded"]["Plane of Sky"], true);
+    let mut invalid = old.clone();
+    invalid["PENDING_AUCTIONS"][0] = drop("ignored");
+    let bad = dir.path().join("bad.json");
+    for data in [invalid, json!({"schema":3,"raid":loaded.raid,"view":{}})] {
+        fs::write(&bad, data.to_string()).unwrap();
+        assert!(session.load(&bad).is_err());
+        assert_eq!(session.engine.raid.pending.len(), 2);
+        assert_eq!(Save::load(dir.path()).unwrap().raid.pending.len(), 2);
+    }
+    assert_eq!(fs::read_to_string(legacy).unwrap(), old.to_string());
+}
+
+#[test]
 fn corrupt_load_and_failed_import_leave_saves_untouched() {
     let root = tempdir().unwrap();
     let p = root.path().join(NATIVE);
@@ -175,6 +222,179 @@ fn workbooks_carry_the_authoritative_award_and_respect_tick_direction() {
     assert!(xml(&legacy, "xl/workbook.xml").contains("Completed Auctions"));
     r.ticks.clear();
     assert!(xml(&export::eqdkp(r, &cfg).unwrap(), "xl/workbook.xml").contains("Loot"));
+}
+
+#[test]
+fn tick_edits_copy_and_export_match_qt_order_and_names() {
+    let dir = tempdir().unwrap();
+    let mut s = Session::open(dir.path().into()).unwrap();
+    s.configure(
+        [
+            ("restrict_export".into(), "false".into()),
+            ("export_time_in_eastern".into(), "false".into()),
+        ]
+        .into(),
+    )
+    .unwrap();
+    let stamp = "[Sun Aug 16 22:46:32 2020]";
+    let lines = [
+        "Players on EverQuest:",
+        "[51 Warrior] Zoe (Elf) <Kingdom>",
+        "[50 Wizard] Jim (Elf)",
+        "[60 Magician] Amy (Elf) <Venerate>",
+        "There are 3 players in Plane of Sky.",
+    ]
+    .map(|line| format!("{stamp} {line}"));
+    s.process(&lines, ninjalooter_runtime::now()).unwrap();
+    let id = s.engine.raid.ticks[0].id.clone();
+    s.act(Action::Name {
+        id: id.clone(),
+        name: format!("Sky[1]*:?/\\{}", "x".repeat(30)),
+    })
+    .unwrap();
+    assert_eq!(
+        s.engine.raid.ticks[0].name,
+        format!("Sky-1-----{}", "x".repeat(21))
+    );
+    s.act(Action::Name {
+        id: id.clone(),
+        name: "Sky 1".into(),
+    })
+    .unwrap();
+    s.act(Action::Toggle { id: id.clone() }).unwrap();
+    s.act(Action::AddPlayer {
+        id: id.clone(),
+        player: "bill".into(),
+    })
+    .unwrap();
+    s.act(Action::RemovePlayer {
+        id: id.clone(),
+        player: "Jim".into(),
+    })
+    .unwrap();
+    s.flush().unwrap();
+    let mut s = Session::open(dir.path().into()).unwrap();
+    // Sorted on capture, then appended in edit order, even across save/load.
+    let text = s.act(Action::CopyTick { id }).unwrap().unwrap();
+    assert_eq!(
+        text,
+        format!(
+            "{stamp} [ANONYMOUS] Amy <Venerate> {{60 Magician}}\n\
+         {stamp} [ANONYMOUS] Zoe <Kingdom> {{51 Warrior}}\n\
+         {stamp} [ANONYMOUS] Bill <Good Guys>\n"
+        )
+    );
+    let raid = &mut s.engine.raid;
+    let mut second = raid.ticks[0].clone();
+    second.name = "sky 1".into();
+    raid.ticks.push(second);
+    let book = export::eqdkp(raid, &s.config).unwrap();
+    let sheets = xml(&book, "xl/workbook.xml");
+    assert!(sheets.contains("Sky 1") && sheets.contains("sky 2"));
+    let excel = export::excel(raid, &s.config).unwrap();
+    assert!(xml(&excel, "xl/workbook.xml").contains("2020.08.16 10.46.32 PM (1)"));
+}
+
+#[test]
+fn bid_actions_keep_qt_clipboard_text_and_edit_history_after_restart() {
+    let dir = tempdir().unwrap();
+    let mut s = Session::open(dir.path().into()).unwrap();
+    let now = ninjalooter_runtime::now();
+    s.process(
+        &["[Sun Aug 16 22:46:32 2020] Jim says, 'Copper Disc'".into()],
+        now,
+    )
+    .unwrap();
+    let id = s.engine.raid.pending[0].id.clone();
+    s.act(Action::Ignore { id: id.clone() }).unwrap();
+    assert!(s.engine.raid.pending.is_empty());
+    s.act(Action::Restore { id: id.clone() }).unwrap();
+    let start = s
+        .act(Action::Start {
+            id: id.clone(),
+            random: false,
+            minimum: Some(10),
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        start,
+        "/AUC ~[Copper Disc] (DRU, SHD) - BID IN /AUC, MIN 10 DKP. \
+         You MUST include the item name in your bid! Closing in 2m31s. "
+    );
+    let lines = [
+        ("Zoe", 9),
+        ("Bill", 10),
+        ("Amy", 10),
+        ("Bill", 15),
+        ("Zoe", 24),
+    ]
+    .map(|(player, amount)| {
+        format!("[Sun Aug 16 22:46:33 2020] {player} auctions, 'Copper Disc {amount}'")
+    });
+    s.process(&lines, now).unwrap();
+    let entries = vec![("Bill".into(), 10), ("Bill".into(), 15), ("Zoe".into(), 24)];
+    assert_eq!(s.engine.raid.active[0].entries, entries);
+    s.act(Action::Time {
+        id: id.clone(),
+        minutes: -3,
+    })
+    .unwrap();
+    let copy = || Action::Copy { id: id.clone() };
+    assert_eq!(s.act(copy()).unwrap().unwrap(),
+        "/AUC ~[Copper Disc] (DRU, SHD) - BID IN /AUC. You MUST include the item name in your bid! \
+         Currently: `Zoe` with 24 DKP - Closing in a few moments! "
+    );
+    assert_eq!(
+        s.act(Action::Complete { id: id.clone() }).unwrap().unwrap(),
+        "/AUC ~Gratss Zoe on [Copper Disc] (24 DKP)!"
+    );
+    let corrected = entries[..2].to_vec();
+    s.act(Action::Entries {
+        id: id.clone(),
+        previous: entries,
+        entries: corrected.clone(),
+    })
+    .unwrap();
+    s.flush().unwrap();
+    let mut s = Session::open(dir.path().into()).unwrap();
+    assert_eq!(
+        s.act(copy()).unwrap().unwrap(),
+        "/AUC ~Gratss Bill on [Copper Disc] (15 DKP)!"
+    );
+    s.act(Action::Reopen { id: id.clone() }).unwrap();
+    assert_eq!(s.engine.raid.active[0].entries, corrected);
+    s.act(Action::UndoStart { id: id.clone() }).unwrap();
+    assert_eq!(
+        s.act(Action::Start {
+            id: id.clone(),
+            random: true,
+            minimum: None
+        })
+        .unwrap()
+        .unwrap(),
+        "/AUC ~[Copper Disc] (DRU, SHD) ROLL 1111 NOW!"
+    );
+    s.act(Action::Entries {
+        id: id.clone(),
+        previous: vec![],
+        entries: vec![("Bill".into(), 10), ("Amy".into(), 10), ("Bob".into(), 10)],
+    })
+    .unwrap();
+    assert_eq!(
+        s.act(Action::Complete { id: id.clone() }).unwrap().unwrap(),
+        "/AUC ~Gratss Bill, Amy, Bob on [Copper Disc] with 10 / 1111!"
+    );
+    s.act(Action::Entries {
+        id: id.clone(),
+        previous: s.engine.raid.history[0].entries.clone(),
+        entries: vec![],
+    })
+    .unwrap();
+    assert_eq!(
+        s.act(copy()).unwrap().unwrap(),
+        "/AUC ~Gratss ROT on [Copper Disc] with 0 / 1111!"
+    );
 }
 
 #[test]
@@ -346,6 +566,7 @@ fn timers_are_one_shot_until_extended_and_tick_reminders_are_bounded() {
         [
             ("alerts.max_raidtick_reminders".into(), "2".into()),
             ("alerts.alt_reminder_dkp".into(), "20".into()),
+            ("default_alliance".into(), "Kingdom".into()),
         ]
         .into(),
     )
@@ -353,6 +574,13 @@ fn timers_are_one_shot_until_extended_and_tick_reminders_are_bounded() {
     let time = ninjalooter_runtime::now();
     let lines = fixture();
     s.process(&lines[..9], time).unwrap();
+    assert_eq!(s.alerts[0].title, "New Drops Detected");
+    assert_eq!(s.alerts[0].message, "\u{a0}• Blade of Carnage");
+    assert_eq!(s.alerts[1].title, "RaidTick Recorded");
+    assert_eq!(
+        s.alerts[1].message,
+        "Recorded a new RaidTick with 1 player(s), 1 of which are in your alliance."
+    );
     let id = s.engine.raid.pending[0].id.clone();
     s.act(Action::Start {
         id: id.clone(),
@@ -366,11 +594,18 @@ fn timers_are_one_shot_until_extended_and_tick_reminders_are_bounded() {
     s.alerts.clear();
     s.check_alerts(at(120));
     assert_eq!(s.alerts.len(), 1);
-    assert_eq!(s.alerts[0].title, "Alt cap exceeded");
+    assert_eq!(s.alerts[0].title, "25 DKP is above the Alt Bid Cap");
+    assert!(s.alerts[0]
+        .message
+        .contains("Jim's bid for Blade of Carnage"));
     s.check_alerts(at(121));
     s.check_alerts(at(122));
     assert_eq!(s.alerts.len(), 2);
     assert_eq!(s.alerts[1].kind, "auction_expiring");
+    assert_eq!(
+        s.alerts[1].message,
+        "The auction for 'Blade of Carnage' is ending soon!"
+    );
     s.act(Action::Time { id, minutes: 1 }).unwrap();
     s.check_alerts(at(123));
     s.check_alerts(at(181));
@@ -378,6 +613,10 @@ fn timers_are_one_shot_until_extended_and_tick_reminders_are_bounded() {
     for n in [3600, 3601, 4200, 4800] {
         s.check_alerts(at(n));
     }
+    assert_eq!(s.alerts[3].title, "RaidTick Reminder #1");
+    assert!(s.alerts[3].message.contains("1 reminder left"));
+    assert_eq!(s.alerts[4].title, "RaidTick Reminder #2");
+    assert!(!s.alerts[4].message.contains("Next reminder"));
     assert_eq!(
         s.alerts
             .iter()
@@ -499,9 +738,19 @@ fn title_follows_the_monitored_log_and_recovers_after_directory_loss() {
     let mut session = Session::open(dir.path().into()).unwrap();
     session.step(true).unwrap();
     assert_eq!(session.monitor_label(), "None");
+    session.step(true).unwrap();
+    assert_eq!(session.alerts.len(), 1);
+    assert_eq!(session.alerts[0].title, "Not monitoring any logs");
     append(&logs.join("eqlog_bill_P1999Green.txt"), "line\n");
     session.step(true).unwrap();
     assert_eq!(session.monitor_label(), "Bill");
+    session.step(true).unwrap();
+    assert_eq!(session.alerts.len(), 2);
+    assert_eq!(session.alerts[1].title, "Now monitoring logs for Bill");
+    assert!(session.alerts[1]
+        .message
+        .ends_with("eqlog_bill_P1999Green.txt"));
+    assert!(session.alerts[1].kind.is_empty());
     fs::rename(&logs, dir.path().join("previous")).unwrap();
     session.step(true).unwrap();
     assert_eq!(session.monitor_label(), "RESTARTING...");
@@ -509,6 +758,10 @@ fn title_follows_the_monitored_log_and_recovers_after_directory_loss() {
     append(&logs.join("eqlog_mary_P1999Blue.txt"), "line\n");
     session.step(true).unwrap();
     assert_eq!(session.monitor_label(), "Mary");
+    assert_eq!(
+        session.alerts.last().unwrap().title,
+        "Now monitoring logs for Mary"
+    );
 }
 
 #[test]

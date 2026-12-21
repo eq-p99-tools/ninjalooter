@@ -149,6 +149,7 @@ export function Modal({
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
+    d.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
     return () => d.close();
   }, []);
   return (
@@ -230,6 +231,34 @@ export type Column<T> = [
   (item: T) => string | number,
   (((item: T) => ReactNode) | undefined)?,
 ];
+// The final column stretches to fill the remaining space, as in QHeaderView.
+export function ColumnGrip({
+  remaining,
+  resize,
+}: {
+  remaining: number;
+  resize: (width: number) => void;
+}) {
+  return (
+    <span
+      className="resize-column"
+      onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+      onPointerMove={(e) => {
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+        const th = e.currentTarget.parentElement!;
+        const left = th.getBoundingClientRect().left;
+        const table = th.closest("table")!;
+        const right = table.getBoundingClientRect().right || table.clientWidth;
+        resize(
+          Math.max(
+            45,
+            Math.min(right - left - remaining * 45, e.clientX - left),
+          ),
+        );
+      }}
+    />
+  );
+}
 export function Grid<T>({
   rows,
   id,
@@ -240,6 +269,8 @@ export function Grid<T>({
   empty,
   rowClass,
   label,
+  keepPosition,
+  tooltip,
 }: {
   rows: T[];
   id: (t: T) => string;
@@ -250,8 +281,11 @@ export function Grid<T>({
   rowClass?: (row: T) => string;
   empty: string;
   label: string;
+  keepPosition?: boolean;
+  tooltip?: string;
 }) {
   const [sort, set] = useState<[number, number]>([-1, 1]);
+  const [widths, resize] = useState<number[]>([]);
   const [col, dir] = sort;
   const value = columns[col]?.[1];
   const sorted = value
@@ -266,6 +300,17 @@ export function Grid<T>({
         );
       })
     : rows;
+  // When an action removes a row, Qt keeps the next item at the same
+  // visual position selected, including when the list is sorted.
+  const position = useRef(-1);
+  useEffect(() => {
+    if (!keepPosition || !select) return;
+    const index = sorted.findIndex((row) => id(row) === selected);
+    if (index < 0 && position.current >= 0 && sorted.length) {
+      select(sorted[Math.min(position.current, sorted.length - 1)]);
+    }
+    position.current = index;
+  }, [keepPosition, select, sorted, id, selected]);
   return (
     <div className="data-table-wrap raid-grid">
       <table className="data-table" aria-label={label}>
@@ -274,6 +319,7 @@ export function Grid<T>({
             {columns.map(([name], i) => (
               <th
                 key={name}
+                style={{ width: widths[i] }}
                 aria-sort={
                   i === col ? (dir === 1 ? "ascending" : "descending") : "none"
                 }
@@ -287,6 +333,14 @@ export function Grid<T>({
                   {name}
                   {i === col ? (dir === 1 ? " ▲" : " ▼") : ""}
                 </button>
+                {i < columns.length - 1 && (
+                  <ColumnGrip
+                    remaining={columns.length - 1 - i}
+                    resize={(width) =>
+                      resize((prev) => Object.assign([...prev], { [i]: width }))
+                    }
+                  />
+                )}
               </th>
             ))}
           </tr>
@@ -315,7 +369,12 @@ export function Grid<T>({
               }}
             >
               {columns.map(([name, get, show]) => (
-                <td key={name} title={String(get(row))}>
+                <td
+                  key={name}
+                  title={
+                    tooltip ? [get(row), tooltip].join("\n") : String(get(row))
+                  }
+                >
                   {show ? show(row) : get(row)}
                 </td>
               ))}

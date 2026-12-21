@@ -139,6 +139,31 @@ impl Session {
         s.purge(now());
         Ok(s)
     }
+
+    /// Called only at desktop launch, before creating windows or starting the monitor.
+    /// Qt records the first launch silently and opens Changelog only after an upgrade.
+    pub fn apply_startup_version(&mut self) -> Result<()> {
+        if self.load_error.is_some() {
+            return Ok(());
+        }
+        let current = semver::Version::parse(env!("CARGO_PKG_VERSION"))?;
+        let last = semver::Version::parse(&self.config.options["last_run_version"]).ok();
+        if last
+            .as_ref()
+            .is_some_and(|v| !current.cmp_precedence(v).is_gt())
+        {
+            return Ok(());
+        }
+        self.config = self.config.change(
+            &self.root,
+            [("last_run_version".into(), current.to_string())].into(),
+        )?;
+        if last.is_some() {
+            // Do not rewrite the raid save just for the version notification.
+            self.view["tab"] = json!(6);
+        }
+        Ok(())
+    }
     pub fn log(&self, level: &str, msg: impl AsRef<str>) {
         let timestamp = now().strftime("%H:%M:%S").to_string();
         let message = msg.as_ref();
@@ -475,6 +500,13 @@ impl Session {
             self.last_error = msg;
             if !self.last_error.is_empty() {
                 self.log("WARN", &self.last_error);
+                if self.tail.current.is_none() {
+                    self.alerts.push(Alert {
+                        kind: "",
+                        title: "Not monitoring any logs".into(),
+                        message: "No logfile detected. Please configure your EQ Log Directory via the File menu.".into(),
+                    });
+                }
             }
             self.revision += 1;
         }
@@ -489,7 +521,20 @@ impl Session {
                 .as_ref()
                 .map(|f| f.character.clone())
                 .unwrap_or_default();
-            if !name.is_empty() {
+            if let Some(file) = self
+                .tail
+                .current
+                .as_ref()
+                .and_then(|log| log.path.file_name())
+            {
+                self.alerts.push(Alert {
+                    kind: "",
+                    title: format!("Now monitoring logs for {name}"),
+                    message: format!(
+                        "A recently modified logfile was detected: {}",
+                        file.to_string_lossy()
+                    ),
+                });
                 self.log("INFO", format!("Monitoring {name}"));
             }
             self.config.settings.operator.clone_from(&name);
@@ -527,21 +572,35 @@ impl Session {
             if after[0] > before[0] {
                 let message = r.pending[before[0]..]
                     .iter()
-                    .map(|d| d.name.as_str())
+                    .map(|d| format!("\u{a0}• {}", d.name))
                     .collect::<Vec<_>>()
-                    .join(", ");
+                    .join("\n");
                 self.alerts.push(Alert {
                     kind: "new_drop",
-                    title: "New drops".into(),
+                    title: "New Drops Detected".into(),
                     message,
                 });
             }
             for tick in &r.ticks[before[2]..] {
                 if tick.raidtick {
+                    let settings = &self.engine.settings;
+                    let alliance_count = tick
+                        .players
+                        .values()
+                        .filter(|p| {
+                            p.guild
+                                .as_ref()
+                                .and_then(|g| settings.guild_alliances.get(g))
+                                == Some(&settings.alliance)
+                        })
+                        .count();
                     self.alerts.push(Alert {
                         kind: "new_raidtick",
-                        title: "Raid tick recorded".into(),
-                        message: format!("{} players", tick.players.len()),
+                        title: "RaidTick Recorded".into(),
+                        message: format!(
+                            "Recorded a new RaidTick with {} player(s), {alliance_count} of which are in your alliance.",
+                            tick.players.len()
+                        ),
                     });
                     self.reminder = Some((time, 0));
                 }
@@ -579,37 +638,62 @@ impl Session {
             } else if secs > 0 && self.notified.insert(key) {
                 self.alerts.push(Alert {
                     kind: "auction_expiring",
-                    title: "Auction ending soon".into(),
-                    message: a.item.name.clone(),
+                    title: "Auction Ending Soon".into(),
+                    message: format!("The auction for '{}' is ending soon!", a.item.name),
                 });
             }
             if matches!(a.kind, AuctionKind::Dkp { .. }) {
-                for (opt, label) in [
-                    ("second_main_reminder_dkp", "Second main"),
-                    ("alt_reminder_dkp", "Alt"),
+                let highest = a.highest();
+                let Some(&(player, bid)) = highest.first() else {
+                    continue;
+                };
+                for (opt, label, group) in [
+                    (
+                        "second_main_reminder_dkp",
+                        "Second-Main Cap",
+                        "second-mains",
+                    ),
+                    ("alt_reminder_dkp", "Alt Bid Cap", "alts"),
                 ] {
                     let limit = self.config.number(&format!("alerts.{opt}"));
                     if limit > 0
-                        && a.highest().first().is_some_and(|e| e.1 > limit)
+                        && bid > limit
                         && self.notified.insert(format!("{}:{opt}", a.item.id))
                     {
                         self.alerts.push(Alert {
                             kind: "",
-                            title: format!("{label} cap exceeded"),
-                            message: format!("{} exceeds {limit} DKP", a.item.name),
+                            title: format!("{bid} DKP is above the {label}"),
+                            message: format!(
+                                "{player}'s bid for {} is above the cap for {group}. Please verify bidders are aware of this.",
+                                a.item.name
+                            ),
                         });
                     }
                 }
             }
         }
         if let Some((start, count)) = self.reminder {
-            if count < self.config.number("alerts.max_raidtick_reminders")
-                && time.duration_since(start).as_secs() >= 3600 + i64::from(count) * 600
+            let max = self.config.number("alerts.max_raidtick_reminders");
+            if count < max && time.duration_since(start).as_secs() >= 3600 + i64::from(count) * 600
             {
+                let mut message = String::from(
+                    "It has been more than an hour since your last recorded RaidTick.",
+                );
+                if count + 1 < max {
+                    let remaining = max - count - 1;
+                    let unit = if remaining == 1 {
+                        "reminder"
+                    } else {
+                        "reminders"
+                    };
+                    message.push_str(&format!(
+                        "\n{remaining} {unit} left. Next reminder: 10 minutes."
+                    ));
+                }
                 self.alerts.push(Alert {
                     kind: "raidtick_reminder",
-                    title: "Raid tick reminder".into(),
-                    message: "More than an hour since the last raid tick.".into(),
+                    title: format!("RaidTick Reminder #{}", count + 1),
+                    message,
                 });
                 self.reminder = Some((start, count + 1));
             }

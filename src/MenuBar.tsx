@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { THEME_OPTIONS } from "./app/theme";
 import { ThemeModeSchema } from "./ipc/schemas";
 import { useRaid, yes } from "./raid";
@@ -32,11 +33,12 @@ export function MenuBar({
   modal,
 }: {
   file: (kind: string) => void;
-  modal: (kind: "Replay" | "Clear" | "Alliances" | "Ignored") => void;
+  modal: (kind: "Replay" | "Clear" | "Alliances") => void;
 }) {
   const {
     data: { options, alliances },
     config,
+    error,
   } = useRaid();
   const [root, open] = useState(-1);
   const [child, expand] = useState(-1);
@@ -128,7 +130,11 @@ export function MenuBar({
       toggle("Export in &Eastern Time", "export_time_in_eastern"),
     ],
     [
-      { label: "&Show Ignored Items...", run: () => modal("Ignored") },
+      {
+        label: "&Show Ignored Items...",
+        run: () =>
+          void invoke("open_detail", { kind: "ignored", id: "" }).catch(error),
+      },
       null,
       {
         label: "&Alliance",
@@ -270,10 +276,20 @@ export function MenuBar({
         items[next]?.focus();
       }
     } else if (root >= 0 && key.length === 1 && key !== " ") {
+      const matches = items.filter((b) => b.dataset.key === key.toLowerCase());
+      if (matches.length > 1) {
+        // File has two &C entries. Cycle instead of immediately invoking one.
+        matches[(matches.indexOf(target) + 1) % matches.length].focus();
+        e.preventDefault();
+        return;
+      }
       const hit =
-        items.find((b) => b.dataset.key === key.toLowerCase()) ??
+        matches[0] ??
         items.find((b) =>
-          b.textContent?.trim().toLowerCase().startsWith(key.toLowerCase()),
+          b
+            .getAttribute("aria-label")
+            ?.toLowerCase()
+            .startsWith(key.toLowerCase()),
         );
       if (!hit) return;
       hit.click();

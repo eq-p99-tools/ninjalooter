@@ -1,0 +1,13 @@
+.changelog-view .release-link {
+  color: inherit;
+  display: inline;
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.changelog-view .release-link:hover {
+  color: var(--accent);
+}

@@ -1,7 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import "./styles/attendance.css";
 import { Button } from "./components";
 import {
   Box,
+  ColumnGrip,
   Panes,
   populationCounts,
   Check,
@@ -17,73 +21,243 @@ import {
   type Column,
 } from "./raid";
 
-export function Players({
-  tick,
-  selected,
-  select,
-}: {
-  tick: Pick<Tick, "players">;
-  selected?: string;
-  select?: (name: string) => void;
-}) {
+export function Players({ tick }: { tick: Pick<Tick, "players"> }) {
+  const [selected, select] = useState("");
   return (
     <Grid
       label="Players"
-      rows={Object.entries(tick.players)}
+      rows={Object.entries(tick.players).sort(([a], [b]) => b.localeCompare(a))}
       id={(r) => r[0]}
       selected={selected}
-      select={select ? (r) => select(r[0]) : undefined}
+      select={(r) => select(r[0])}
       empty="No players recorded."
       columns={[
         ["Name", (r) => r[0]],
-        ["Class", (r) => r[1].class || "Unknown"],
-        ["Level", (r) => r[1].level || "—"],
-        ["Guild", (r) => r[1].guild || "None"],
+        ["Class", (r) => r[1].class],
+        ["Level", (r) => r[1].level || ""],
+        ["Guild", (r) => r[1].guild || ""],
       ]}
     />
   );
 }
-function TickEditor({ tick, close }: { tick: Tick; close: () => void }) {
+function AddPlayer({ id, close }: { id: string; close: () => void }) {
   const { act } = useRaid();
-  const [name, set] = useState(tick.name);
-  const [selected, select] = useState("");
-  const [player, add] = useState("");
-  const id = tick.id;
+  const [name, setName] = useState("");
   return (
-    <Modal title={"Edit /who · " + stamp(tick.time)} close={close}>
-      <div className="line">
-        <label>
-          Tick name <input value={name} onChange={(e) => set(e.target.value)} />
-        </label>
-        <Button onClick={() => act("name", { id, name })}>Save name</Button>
-        <CheckTick tick={tick} />
-      </div>
-      <Players tick={tick} selected={selected} select={select} />
+    <Modal title="Add Player" close={close}>
       <form
-        className="line"
+        className="fields"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (await act("add_player", { id, player })) add("");
+          if (await act("add_player", { id, player: name.trim() })) close();
         }}
       >
-        <input
-          placeholder="Character name"
-          aria-label="Character name"
-          required
-          value={player}
-          onChange={(e) => add(e.target.value)}
-        />
-        <Button type="submit">Add Player</Button>
-        <span className="fill" />
+        <label>
+          Player name:
+          <input
+            data-initial-focus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+          />
+        </label>
+        <div className="line end">
+          <Button type="submit" disabled={!name.trim()}>
+            OK
+          </Button>
+          <Button variant="secondary" onClick={close}>
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+export function AttendanceDetail({ id }: { id: string }) {
+  const { data } = useRaid();
+  const tick = data.raid.ticks.find((t) => t.id === id);
+  return tick ? (
+    <TickEditor tick={tick} />
+  ) : (
+    <p role="alert">This attendance record is no longer available.</p>
+  );
+}
+function TickEditor({ tick }: { tick: Tick }) {
+  const { act, data, error } = useRaid();
+  const id = tick.id;
+  const [selected, select] = useState("");
+  const [adding, add] = useState(false);
+  const [collapsed, collapse] = useState(new Set<string>());
+  const [widths, resize] = useState<number[]>([]);
+  const [sort, setSort] = useState({ col: 0, dir: 1 });
+  const [draft, setDraft] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const saving = useRef<Promise<boolean> | null>(null);
+  const save = () => {
+    if (saving.current) return saving.current;
+    if (draft == null || draft === tick.name) return Promise.resolve(true);
+    setBusy(true);
+    saving.current = act("name", { id, name: draft })
+      .then((ok) => {
+        if (ok) setDraft(undefined);
+        return ok;
+      })
+      .finally(() => {
+        saving.current = null;
+        setBusy(false);
+      });
+    return saving.current;
+  };
+  const saveOnClose = useRef(save);
+  saveOnClose.current = save;
+  useEffect(() => {
+    const win = getCurrentWindow();
+    const unlisten = win.onCloseRequested(async (event) => {
+      event.preventDefault();
+      if (await saveOnClose.current()) await win.destroy().catch(error);
+    });
+    return () => {
+      void unlisten.then((off) => off()).catch(error);
+    };
+  }, [error]);
+  const byGuild = new Map(
+    data.alliances.flatMap((a) => a.guilds.map((g) => [g, a.name] as const)),
+  );
+  const groups = new Map<string, string[][]>();
+  for (const [name, p] of Object.entries(tick.players)) {
+    const group = byGuild.get(p.guild ?? "") ?? "No Alliance";
+    const rows = groups.get(group) ?? [];
+    rows.push([name, p.guild ?? "", p.level ? String(p.level) : "", p.class]);
+    groups.set(group, rows);
+  }
+  return (
+    <div className="attendance-record">
+      <div className="line">
+        <Button variant="secondary" onClick={() => add(true)}>
+          Add Player
+        </Button>
         <Button
-          variant="danger"
-          disabled={!tick.players[selected]}
-          onClick={() => act("remove_player", { id, player: selected })}
+          variant="secondary"
+          disabled={!Object.hasOwn(tick.players, selected)}
+          onClick={async () => {
+            if (await act("remove_player", { id, player: selected }))
+              select("");
+          }}
         >
           Remove Player
         </Button>
-      </form>
-    </Modal>
+        <input
+          aria-label="Tick name"
+          className="picker-input"
+          placeholder={tick.zone ? tick.zone + "?" : "Tick Name?"}
+          value={draft ?? tick.name}
+          disabled={busy}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => void save()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+            if (e.key === "Escape") setDraft(undefined);
+          }}
+        />
+        <CheckTick tick={tick} />
+      </div>
+      <div className="data-table-wrap raid-grid">
+        <table className="data-table" aria-label="Attendance record">
+          <thead>
+            <tr className="column-header-row">
+              {["Name", "Guild", "Level", "Class"].map((label, col) => (
+                <th
+                  key={label}
+                  style={{ width: widths[col] }}
+                  aria-sort={
+                    sort.col === col
+                      ? sort.dir === 1
+                        ? "ascending"
+                        : "descending"
+                      : "none"
+                  }
+                >
+                  <button
+                    className="th-sort"
+                    onClick={() =>
+                      setSort({ col, dir: sort.col === col ? -sort.dir : 1 })
+                    }
+                  >
+                    {label}
+                    {sort.col === col ? (sort.dir === 1 ? " ▲" : " ▼") : ""}
+                  </button>
+                  {col < 3 && (
+                    <ColumnGrip
+                      remaining={3 - col}
+                      resize={(width) =>
+                        resize((prev) =>
+                          Object.assign([...prev], { [col]: width }),
+                        )
+                      }
+                    />
+                  )}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          {[...groups]
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([group, rows]) => {
+              const open = !collapsed.has(group);
+              return (
+                <tbody key={group}>
+                  <tr>
+                    <td colSpan={4} className="attendance-group">
+                      <button
+                        aria-expanded={open}
+                        onClick={() => {
+                          const next = new Set(collapsed);
+                          if (open) next.add(group);
+                          else next.delete(group);
+                          collapse(next);
+                          select("");
+                        }}
+                      >
+                        {open ? "▾" : "▸"} {group} ({rows.length})
+                      </button>
+                    </td>
+                  </tr>
+                  {open &&
+                    rows
+                      .sort(
+                        (a, b) =>
+                          sort.dir *
+                            a[sort.col].localeCompare(b[sort.col], undefined, {
+                              numeric: true,
+                            }) || a[0].localeCompare(b[0]),
+                      )
+                      .map((row) => (
+                        <tr
+                          key={row[0]}
+                          aria-selected={selected === row[0]}
+                          tabIndex={0}
+                          className={selected === row[0] ? "selected" : ""}
+                          onClick={() => select(row[0])}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              select(row[0]);
+                            }
+                          }}
+                        >
+                          {row.map((cell, i) => (
+                            <td key={i} title={cell}>
+                              {cell}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                </tbody>
+              );
+            })}
+        </table>
+      </div>
+      {adding && <AddPlayer id={id} close={() => add(false)} />}
+    </div>
   );
 }
 function CheckTick({ tick }: { tick: Tick }) {
@@ -103,43 +277,59 @@ function Credit({ m, close }: { m: Message; close: () => void }) {
   const { data, act } = useRaid();
   const ticks = data.raid.ticks.filter((t) => t.raidtick);
   const [id, set] = useState(
-    ticks.filter((t) => t.time <= m.time).at(-1)?.id ?? ticks[0]?.id,
+    ticks.filter((t) => t.time < m.time).at(-1)?.id ?? ticks[0]?.id,
   );
   const tick = ticks.find((t) => t.id === id);
   const [player, add] = useState(m.user);
-  const [replace, remove] = useState("");
+  const [replace, remove] = useState(m.user);
+  const normalized = (s: string) =>
+    s.trim().slice(0, 1).toUpperCase() + s.trim().slice(1).toLowerCase();
+  const old = normalized(replace),
+    name = normalized(player);
+  const found = tick && Object.hasOwn(tick.players, old);
   return (
     <Modal title="Apply Creditt" close={close}>
-      <p>
-        {stamp(m.time)} · {m.user} · {m.text}
-      </p>
+      <div className="credit-details">
+        <span>From</span>
+        <b>{m.user}</b>
+        <span>Time</span>
+        <span>{m.time.replace("T", " ")}</span>
+        <span>Message</span>
+        <i>{m.text}</i>
+      </div>
       <form
         className="fields"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (await act("credit", { id: m.id, player, tick: id, replace }))
+          if (
+            tick &&
+            name &&
+            (await act("credit", {
+              id: m.id,
+              player: name,
+              tick: id,
+              replace: found ? old : "",
+            }))
+          )
             close();
         }}
       >
         <label>
-          Raid tick
+          Target tick:
           <select
             className="field-select"
             value={id}
-            onChange={(e) => {
-              set(e.target.value);
-              remove("");
-            }}
+            onChange={(e) => set(e.target.value)}
           >
             {ticks.map((t) => (
               <option key={t.id} value={t.id}>
-                {tickLabel(t)}
+                {t.time.replace("T", " ")} {t.name || t.zone}
               </option>
             ))}
           </select>
         </label>
         <label>
-          Player to add
+          Player name to add:
           <input
             required
             value={player}
@@ -147,22 +337,63 @@ function Credit({ m, close }: { m: Message; close: () => void }) {
           />
         </label>
         <label>
-          Replace player
-          <select
-            className="field-select"
+          Replace existing player:
+          <input
+            list="tick-players"
             value={replace}
             onChange={(e) => remove(e.target.value)}
-          >
-            <option value="">Keep all players</option>
-            {Object.keys(tick?.players ?? {}).map((p) => (
-              <option key={p}>{p}</option>
-            ))}
-          </select>
+          />
         </label>
-        {tick?.players[player] && <p>{player} is already on this tick.</p>}
-        <Button type="submit" disabled={!tick}>
-          Apply Creditt
-        </Button>
+        <datalist id="tick-players">
+          {Object.keys(tick?.players ?? {}).map((p) => (
+            <option key={p} value={p} />
+          ))}
+        </datalist>
+        <div role="status">
+          {!tick ? (
+            <p className="error-banner">No raidticks available.</p>
+          ) : (
+            <>
+              {old &&
+                (found ? (
+                  <p>
+                    <b className="credit-remove">✓ {old}</b> found on tick (will
+                    be removed)
+                  </p>
+                ) : (
+                  <p>
+                    <span className="credit-missing">✗ {old}</span> not found on
+                    tick
+                  </p>
+                ))}
+              {name && (
+                <p
+                  className={
+                    Object.hasOwn(tick.players, name)
+                      ? name === old
+                        ? "credit-none"
+                        : "credit-missing"
+                      : "credit-add"
+                  }
+                >
+                  {Object.hasOwn(tick.players, name)
+                    ? name === old
+                      ? "↔ " + name + " will be re-added (no net change)"
+                      : "⚠ " + name + " is already on this tick"
+                    : "✓ " + name + " will be added"}
+                </p>
+              )}
+            </>
+          )}
+        </div>
+        <div className="line end">
+          <Button type="submit" disabled={!tick || !name}>
+            OK
+          </Button>
+          <Button variant="secondary" onClick={close}>
+            Cancel
+          </Button>
+        </div>
       </form>
     </Modal>
   );
@@ -183,8 +414,8 @@ function Messages({ credit = false }: { credit?: boolean }) {
     ["From", (m) => m.user],
     ["Message", (m) => m.text],
   ];
-  if (credit) columns.push(["Applied", (m) => (m.applied ? "✓" : "")]);
-  const ready = credit && raid.ticks.some((t) => t.raidtick);
+  if (credit) columns.push(["✓", (m) => (m.applied ? "✓" : "")]);
+
   return (
     <Box
       title={label + " (" + rows.length + ")"}
@@ -192,8 +423,8 @@ function Messages({ credit = false }: { credit?: boolean }) {
         <>
           {credit && (
             <Button
-              disabled={!ready || !selected || selected.applied}
-              title={ready ? "" : "Mark a raid tick first"}
+              disabled={!selected || selected.applied}
+
               onClick={() => open(selected!.id)}
             >
               Apply Creditt
@@ -216,9 +447,9 @@ function Messages({ credit = false }: { credit?: boolean }) {
         selected={selected?.id}
         select={(m) => set(m.id)}
         edit={(m) => {
-          if (ready && !m.applied) open(m.id);
+          if (credit && !m.applied) open(m.id);
         }}
-        empty={"No " + label + " messages."}
+        empty="No messages received"
         columns={columns}
       />
       {m && <Credit m={m} close={() => open("")} />}
@@ -230,28 +461,23 @@ export function Attendance() {
     data: { raid, options, alliances },
     act,
     view,
+    error,
   } = useRaid();
   const [id, set] = useState("");
-  const [edit, open] = useState("");
+  const open = (id: string) =>
+    void invoke("open_detail", { kind: "attendance", id }).catch(error);
   const [del, confirm] = useState<Tick>();
   const rows = raid.ticks.filter(
     (t) => t.raidtick || !yes(options.raidtick_filter),
   );
   const t = rows.find((t) => t.id === id) ?? rows.at(-1);
-  const editing = raid.ticks.find((t) => t.id === edit);
   return (
     <Panes kind="attendance">
       <Box
         title={"Attendance logs (" + rows.length + ")"}
         tools={
           <>
-            <Button
-              variant="secondary"
-              disabled={!t}
-              onClick={() => open(t!.id)}
-            >
-              Edit
-            </Button>
+            <Check name="raidtick_filter" label="Show RaidTicks Only" />
             <Button
               variant="secondary"
               disabled={!t}
@@ -277,13 +503,12 @@ export function Attendance() {
               disabled={!t}
               onClick={() => view({ tab: 5, overview: t!.id })}
             >
-              Raid Overview
+              Show Raid Overview
             </Button>
             <Button variant="danger" disabled={!t} onClick={() => confirm(t)}>
               Delete Tick
             </Button>
             <span className="fill" />
-            <Check name="raidtick_filter" label="Raid ticks only" />
           </>
         }
       >
@@ -309,12 +534,15 @@ export function Attendance() {
             ],
           ]}
         />
-        {editing && <TickEditor tick={editing} close={() => open("")} />}
         {del && (
           <Confirm
             title="Delete Tick"
             close={() => confirm(undefined)}
-            accept={() => act("delete_tick", { id: del.id })}
+            accept={async () => {
+              const index = rows.findIndex((r) => r.id === del.id);
+              if (await act("delete_tick", { id: del.id }))
+                set(rows[index + 1]?.id ?? rows[index - 1]?.id ?? "");
+            }}
           >
             Delete {tickLabel(del)}?
           </Confirm>

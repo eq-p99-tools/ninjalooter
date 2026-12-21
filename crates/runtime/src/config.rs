@@ -12,6 +12,7 @@ use std::{
 pub type Options = BTreeMap<String, String>;
 pub const SHIPPED:&str = "Good Guys:Good Guys;Lineage:Lineage,Venerate,Syndicate,Smoking Lounge;Castle:Castle,Ancient Blood,Gathered Might,Freya's Chariot,Black Lotus,Akatsuki,Dungeon Crawlers of Norrath,Senpai;Kingdom:Kingdom,Karens of Karana;";
 const DEFAULTS: &str = r#"[default]
+last_run_version =
 logdir = C:\Everquest\
 primary_bid_channel = auc
 numbers = 1111,2222,3333,4444,5555,6666,7777,8888,9999
@@ -339,7 +340,24 @@ impl Config {
             return Ok(cfg);
         }
         let path = root.join("ninjalooter.ini");
+        let startup = updates.len() == 1 && updates.contains_key("last_run_version");
+        if startup {
+            ensure!(
+                !path.is_symlink(),
+                "Skipping version write through a linked settings file"
+            );
+            ensure!(
+                self.raw.is_empty() || path.try_exists()?,
+                "Settings file removed during startup"
+            );
+        }
         if path.try_exists()? {
+            if startup {
+                ensure!(
+                    !path.metadata()?.permissions().readonly(),
+                    "Settings file is read-only"
+                );
+            }
             ensure!(
                 fs::read_to_string(&path)? == self.raw,
                 "Settings changed on disk. Restart before saving."
@@ -387,8 +405,22 @@ impl Config {
             }
             raw = lines.join("\r\n") + "\r\n";
         }
-        if !self.raw.is_empty() {
-            atomic(&root.join("ninjalooter.ini.bak"), self.raw.as_bytes())?;
+        let backup = root.join("ninjalooter.ini.bak");
+        if startup {
+            // A launch must never replace a previous user settings backup or
+            // rewrite an ambiguous INI in a way that changes other options.
+            let mut expected = parse(&self.raw);
+            expected.insert(
+                "last_run_version".into(),
+                cfg.options["last_run_version"].clone(),
+            );
+            ensure!(
+                parse(&raw) == expected,
+                "Cannot safely update the version in this settings file"
+            );
+        }
+        if !self.raw.is_empty() && (!startup || !backup.try_exists()?) {
+            atomic(&backup, self.raw.as_bytes())?;
         }
         atomic(&path, raw.as_bytes())?;
         cfg.raw = raw;
@@ -463,6 +495,69 @@ fn parse_sheet(opt: &Options, data: impl std::io::Read) -> Result<HashMap<String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custom_sheet_columns_match_qt_prices_restrictions_and_droppable_flags() {
+        let mut options = parse(DEFAULTS);
+        for (field, column) in [
+            ("name", "Name"),
+            ("value", "Price"),
+            ("restrictions", "Classes"),
+            ("droppable", "Tradeable"),
+        ] {
+            options.insert(format!("min_dkp.sheet_{field}_column"), column.into());
+        }
+        let csv = b"Name,Price,Classes,Tradeable\nBlade,25,\"WAR, CLR\",no\nDisc,RANDOM,,YES\nPearl,Bank,,\nPine,??,,\nMap,,,\n";
+        let prices = parse_sheet(&options, &csv[..]).unwrap();
+        for (item, value) in [
+            ("blade", 25),
+            ("disc", -1),
+            ("pearl", -2),
+            ("pine", -3),
+            ("map", 1),
+        ] {
+            assert_eq!(prices[item].min_dkp, Some(value));
+        }
+        assert_eq!(prices["blade"].classes, ["WAR", "CLR"]);
+        assert_eq!(prices["blade"].nodrop, Some(true));
+        assert_eq!(prices["disc"].nodrop, Some(false));
+        assert_eq!(prices["pearl"].nodrop, None);
+    }
+
+    #[test]
+    fn legacy_settings_survive_roundtrip_and_detect_an_external_edit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("ninjalooter.ini");
+        let raw = "[default]\nmin_dkp = 9\nbid_message_new = \"{item} {min} \"\n[theme]\ndark_mode = false\nnative_file_dialogs = false\n";
+        fs::write(&path, raw).unwrap();
+        let cfg = Config::open(root).unwrap();
+        assert_eq!(cfg.settings.minimum_dkp, 9);
+        assert_eq!(cfg.options["bid_message_new"], "{item} {min} ");
+        assert_eq!(cfg.options["theme.mode"], "light");
+        assert!(!cfg.enabled("theme.native_file_dialogs"));
+        cfg.change(
+            root,
+            [
+                ("theme.mode".into(), "dark".into()),
+                ("min_dkp.default".into(), "18".into()),
+            ]
+            .into(),
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join("ninjalooter.ini.bak")).unwrap(),
+            raw
+        );
+        let cfg = Config::open(root).unwrap();
+        assert!(cfg.enabled("theme.dark_mode"));
+        assert_eq!(cfg.settings.minimum_dkp, 18);
+        let edit = "[default]\nmin_dkp = 7\n";
+        fs::write(&path, edit).unwrap();
+        let result = cfg.change(root, [("always_on_top".into(), "true".into())].into());
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), edit);
+    }
 
     #[test]
     fn a_sheet_missing_a_required_column_is_not_a_valid_replacement() {

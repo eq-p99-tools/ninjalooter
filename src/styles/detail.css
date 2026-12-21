@@ -1,0 +1,49 @@
+.detail-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 11px;
+  gap: 7px;
+  box-sizing: border-box;
+  overflow: auto;
+  font:
+    12px "Segoe UI",
+    sans-serif;
+}
+.detail-window .bid-actions .btn {
+  width: 79px;
+  min-height: 23px;
+  padding: 2px 6px;
+}
+.detail-window .raid-grid.bid-detail {
+  --table-row-height: 29px;
+}
+.bid-detail .data-table th {
+  box-sizing: border-box;
+  padding: 0 3px;
+}
+.bid-detail .data-table tbody th {
+  background: var(--table-header-bg);
+  text-align: center;
+}
+.bid-detail .data-table td {
+  padding: 0 3px;
+}
+.bid-detail input {
+  font: inherit;
+  background: var(--bg-input);
+  color: inherit;
+  width: 100%;
+  border: 1px solid var(--accent-border);
+  box-sizing: border-box;
+  height: 27px;
+}
+.detail-window .raid-grid table[aria-label="Ignored drops"] th:first-child {
+  width: 29%;
+}
+.detail-window .raid-grid table[aria-label="Ignored drops"] th:nth-child(3) {
+  width: 30%;
+}
+.detail-window:has(.bid-detail) .raid-dialog {
+  width: min(250px, 75vw);
+}

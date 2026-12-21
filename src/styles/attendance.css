@@ -1,0 +1,179 @@
+.attendance-record {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  box-sizing: border-box;
+  gap: 6px;
+}
+.attendance-record .line .btn {
+  padding: 2px 7px;
+  min-height: 23px;
+  min-width: 78px;
+  font: inherit;
+}
+.attendance-record .picker-input {
+  width: 140px;
+  box-sizing: border-box;
+  padding: 3px 4px;
+}
+.attendance-record .raid-grid table th:first-child {
+  width: 32%;
+}
+.attendance-record .raid-grid table th:nth-child(2) {
+  width: 20%;
+}
+.attendance-record .raid-grid table th:nth-child(3) {
+  width: 11%;
+}
+.attendance-record .attendance-group button {
+  display: block;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  width: 100%;
+  height: 16px;
+  padding: 0 6px;
+  font: inherit;
+  font-weight: bold;
+  text-align: left;
+}
+.attendance-record td:first-child:not(.attendance-group) {
+  padding-left: 42px;
+}
+.raid-dialog:has(.credit-details) {
+  width: min(460px, 88vw);
+}
+.credit-details {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 8px;
+  gap: 4px 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.credit-details span:nth-child(odd) {
+  color: var(--text-muted);
+}
+.raid-dialog:has(.replay-fields) {
+  width: min(420px, 88vw);
+}
+.raid-dialog .fields.replay-fields {
+  min-width: 0;
+  margin: 0;
+  gap: 6px;
+}
+.raid-dialog .replay-fields .btn {
+  min-width: 48px;
+  padding: 2px 6px;
+  min-height: 22px;
+}
+.raid-dialog .replay-fields label:not(.line label) {
+  grid-template-columns: 60px minmax(0, 1fr);
+}
+.replay-fields .line {
+  gap: 6px;
+}
+.replay-fields small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.population .adjust {
+  font-weight: bold;
+}
+
+.raid-dialog:has(.replay-fields) .line.end button,
+.raid-dialog:has(.credit-details) .line.end button {
+  min-width: 80px;
+  min-height: 23px;
+  padding: 2px 6px;
+}
+.raid-dialog:has(.replay-fields) .field-select,
+.raid-dialog .replay-fields input[type="datetime-local"] {
+  padding: 2px 5px;
+  min-height: 22px;
+}
+
+.attendance-record .raid-grid {
+  --table-row-height: 15px;
+}
+.attendance-record .raid-grid .data-table {
+  font:
+    12px/15px "Segoe UI",
+    sans-serif;
+}
+.attendance-record .raid-grid .data-table th {
+  height: 29px;
+  box-sizing: border-box;
+}
+.attendance-record .raid-grid .data-table td {
+  border: 0;
+  height: 16px;
+}
+.attendance-record .raid-grid .data-table .attendance-group {
+  padding: 0;
+  background: var(--table-header-bg);
+}
+.attendance-record .raid-grid .th-sort {
+  text-align: left;
+  font-weight: 600;
+}
+.attendance-record .line {
+  gap: 6px;
+}
+.raid-dialog:is(:has(.credit-details), :has(.replay-fields)) {
+  box-sizing: border-box;
+  font:
+    12px/1.3 "Segoe UI",
+    sans-serif;
+  padding: 10px;
+}
+.raid-dialog:is(:has(.credit-details), :has(.replay-fields)) > .line {
+  margin: 0 0 6px;
+}
+.raid-dialog:has(.credit-details) .fields {
+  gap: 8px;
+  padding-bottom: 0;
+}
+.raid-dialog:has(.credit-details) .fields label:not(.flags label, .line label) {
+  grid-template-columns: 126px minmax(0, 1fr);
+}
+.raid-dialog:has(.credit-details) .fields label input,
+.raid-dialog:has(.credit-details) .field-select {
+  padding: 3px 5px;
+  min-height: 22px;
+}
+.raid-dialog .credit-remove {
+  color: var(--error);
+}
+.raid-dialog .credit-add {
+  color: var(--success);
+}
+.raid-dialog .credit-none {
+  color: var(--text-muted);
+}
+.raid-dialog .credit-missing {
+  color: var(--warning);
+}
+.raid-dialog .replay-fields .btn[aria-label="Scan log"] {
+  min-width: 80px;
+}
+
+.panes.attendance > .raid-box {
+  grid-template-columns: minmax(0, 1fr) 146px;
+}
+.panes.attendance .line .checkbox-inline {
+  white-space: normal;
+  min-width: 0;
+  font:
+    12px "Segoe UI",
+    sans-serif;
+  gap: 2px;
+}
+.panes.attendance .line .checkbox-inline input {
+  margin: 0 3px 0 0;
+  flex: none;
+}

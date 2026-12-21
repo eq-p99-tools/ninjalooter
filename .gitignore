@@ -21,6 +21,7 @@ state.json*
 version_info.txt
 /.venv/
 !/ninjalooter/tests/fixtures/raid_replay.json
+!/ninjalooter/tests/fixtures/bid_detail.json
 /target/
 /node_modules/
 !/package.json

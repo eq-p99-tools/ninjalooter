@@ -1,30 +1,29 @@
-import { useEffect, useRef, useState, useCallback } from "react";
+import { Activity, useEffect, useState, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { useController } from "./useController";
+import "./styles/releases.css";
 import { AppProviders } from "./app/AppProviders";
 import { ThemeModeSchema } from "./ipc/schemas";
 import { Button } from "./components";
 import { LogsPanel } from "./features/logs";
 import { MenuBar } from "./MenuBar";
 import { FilePicker, type PickKind, needsPicker } from "./FilePicker";
-import { Bidding, Pending } from "./Bidding";
+import { Bidding } from "./Bidding";
 import { Attendance } from "./Attendance";
 import { Population, Overview, Timers } from "./Rosters";
+import { Alliances } from "./Alliances";
 import { Settings } from "./Settings";
 import { Replay } from "./Replay";
 import {
-  Confirm,
   Modal,
   RaidContext,
   countLabel,
   tabId,
   tabs,
+  useRaid,
   yes,
-  type Snapshot,
-  type Controller,
-  type View,
-  type Options,
 } from "./raid";
 
 type News = {
@@ -34,86 +33,93 @@ type News = {
 type Dialog =
   | "Tools"
   | "Alliances"
-  | "Ignored"
   | "Settings"
   | "Replay"
   | "Clear"
   | "Install"
   | "Installed";
 export function App() {
-  const [data, set] = useState<Snapshot>();
-  const revision = useRef<number | null>(null);
+  const {
+    controller,
+    failure,
+    fail,
+    alert,
+    refresh,
+    error,
+    notice,
+    view,
+    data,
+  } = useController();
   const [dialog, open] = useState<Dialog>();
   const [previewTheme, preview] = useState<string>();
   const [picker, pick] = useState<PickKind>();
+  const [exportResult, reportExport] = useState<{
+    title: string;
+    message: string;
+  }>();
   const nativeDialogs = data?.options["theme.native_file_dialogs"] ?? "true";
-  const [failure, fail] = useState("");
-  const [alert, notify] = useState("");
   const [monitor, warning] = useState("");
   const [news, publish] = useState<News>();
   const [offline, status] = useState("");
   const [checking, check] = useState(false);
+  const checkId = useRef(0);
+  const [updateFeedback, reportUpdate] = useState<{
+    title: string;
+    message: string;
+  }>();
   const [installing, busy] = useState(false);
   const [result, done] = useState("");
-  const timer = useRef<number>(0);
-  const error = useCallback((e: unknown) => fail(String(e)), []);
-  const notice = useCallback((s: string) => {
-    notify(s);
-    clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => notify(""), 6000);
-  }, []);
-  const refresh = useCallback(async () => {
-    try {
-      const next = await invoke<Snapshot | null>("snapshot", {
-        since: revision.current,
-      });
-      if (next && next.revision > (revision.current ?? 0)) {
-        revision.current = next.revision;
-        set(next);
-      }
-    } catch (e) {
-      error(e);
-    }
-  }, [error]);
-  const view = useCallback(
-    (changes: View) => {
-      set((prev) =>
-        prev ? { ...prev, view: { ...prev.view, ...changes } } : prev,
-      );
-      void invoke("view", { changes }).catch(error);
-    },
-    [error],
-  );
   const updates = useCallback(
     async (explicit = false) => {
+      const id = ++checkId.current;
       if (explicit) view({ tab: 6 });
       status("");
+      reportUpdate(undefined);
       check(true);
       try {
-        publish(await invoke<News>("history"));
+        const next = await invoke<News>("history");
+        if (checkId.current !== id) return;
+        publish(next);
+        if (explicit) {
+          if (next.update)
+            notice("Update available · NinjaLooter " + next.update.tag);
+          else if (next.notes.length)
+            reportUpdate({
+              title: "No Update Available",
+              message:
+                "No compatible update is available for this installation.",
+            });
+          else
+            reportUpdate({
+              title: "Update Check",
+              message: "Could not retrieve release information.",
+            });
+        }
       } catch (e) {
+        if (checkId.current !== id) return;
         status("Release notes unavailable. " + String(e));
+        if (explicit)
+          reportUpdate({
+            title: "Update Error",
+            message: "Failed to check for updates. " + String(e),
+          });
       } finally {
-        check(false);
+        if (checkId.current === id) check(false);
       }
     },
-    [view],
+    [view, notice],
   );
   useEffect(() => {
-    void refresh();
     void updates();
-    const interval = setInterval(refresh, 500);
     const listeners = [
       listen<string>("alert", (e) => notice(e.payload)),
       listen<string>("monitor-failure", (e) => warning(e.payload)),
       listen("check-update", () => void updates(true)),
     ];
     return () => {
-      clearInterval(interval);
-      clearTimeout(timer.current);
       listeners.forEach((p) => void p.then((off) => off()));
     };
-  }, [notice, updates, refresh]);
+  }, [notice, updates]);
   const file = useCallback(
     async (kind: string, pathOverride?: string) => {
       if (!pathOverride && !yes(nativeDialogs) && needsPicker(kind)) {
@@ -121,6 +127,7 @@ export function App() {
         return;
       }
       pick(undefined);
+      const exporting = kind === "excel" || kind === "eqdkp";
       try {
         if (kind === "quit") {
           await invoke("exit_app");
@@ -134,9 +141,20 @@ export function App() {
         if (kind === "directory")
           await invoke("configure", { changes: { logdir: path } });
         await refresh();
-        notice(path === "Done" ? "Done" : path);
+        if (exporting)
+          reportExport({
+            title: "Export Complete",
+            message: "Successfully exported data to:\n" + path,
+          });
+        else notice(path);
       } catch (e) {
-        error(e);
+        if (exporting)
+          reportExport({
+            title: "Failed to Export",
+            message:
+              "Check that the file is not already open in Excel.\n" + String(e),
+          });
+        else error(e);
       }
     },
     [error, notice, refresh, nativeDialogs],
@@ -147,9 +165,20 @@ export function App() {
         dialog ||
         picker ||
         document.querySelector("dialog[open]") ||
+        e.altKey ||
         !(e.ctrlKey || e.metaKey)
       )
         return;
+      if (e.key === "Tab") {
+        const order = Object.keys(tabs).map(Number);
+        const i = order.indexOf(tabId(data?.view.tab));
+        e.preventDefault();
+        view({
+          tab: order[(i + (e.shiftKey ? -1 : 1) + order.length) % order.length],
+        });
+        return;
+      }
+      if (e.shiftKey) return;
       const kind: Record<string, string> = {
         p: "eqdkp",
         l: "load",
@@ -157,49 +186,26 @@ export function App() {
         w: "quit",
       };
       if (yes(data?.options.allow_excel_export ?? "")) kind.e = "excel";
-      if (kind[e.key]) {
+      const key = e.key.toLowerCase();
+      if (Object.hasOwn(kind, key)) {
         e.preventDefault();
-        void file(kind[e.key]);
+        void file(kind[key]);
       }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [dialog, picker, data?.options.allow_excel_export, file]);
-  if (!data) return <p className="empty-line">{failure || "Loading raid…"}</p>;
+  }, [
+    dialog,
+    picker,
+    data?.options.allow_excel_export,
+    data?.view.tab,
+    file,
+    view,
+  ]);
+  if (!data || !controller)
+    return <p className="empty-line">{failure || "Loading raid…"}</p>;
   const { options, log, version, raid } = data;
   const tab = tabId(data.view.tab);
-  async function config(changes: Options) {
-    try {
-      await invoke("configure", { changes });
-      return true;
-    } catch (e) {
-      error(e);
-      return false;
-    } finally {
-      await refresh();
-    }
-  }
-  const controller: Controller = {
-    data,
-    view,
-    config,
-    notice,
-    error,
-    act: async (type, args) => {
-      try {
-        const text = await invoke<string | null>("act", {
-          action: { type, ...args },
-        });
-        if (text) notice("Copied · " + text);
-        return true;
-      } catch (e) {
-        error(e);
-        return false;
-      } finally {
-        await refresh();
-      }
-    },
-  };
   const close = () => {
     preview(undefined);
     fail("");
@@ -282,7 +288,7 @@ export function App() {
           </section>
         );
       case 7:
-        return <LogsPanel />;
+        return null;
       default:
         return <Bidding />;
     }
@@ -305,7 +311,29 @@ export function App() {
       <RaidContext.Provider value={controller}>
         <div className="app-shell">
           <MenuBar file={(kind) => void file(kind)} modal={modal} />
-          <nav className="nav-tabs" aria-label="Raid tools">
+          <nav
+            className="nav-tabs"
+            aria-label="Raid tools"
+            onKeyDown={(e) => {
+              if (e.altKey || e.ctrlKey || e.metaKey) return;
+              const buttons = Array.from(
+                e.currentTarget.querySelectorAll("button"),
+              );
+              const index = buttons.indexOf(e.target as HTMLButtonElement);
+              const target: Record<string, number> = {
+                ArrowLeft: index - 1,
+                ArrowRight: index + 1,
+                Home: 0,
+                End: buttons.length - 1,
+              };
+              if (index < 0 || !Object.hasOwn(target, e.key)) return;
+              e.preventDefault();
+              const next =
+                buttons[(target[e.key] + buttons.length) % buttons.length];
+              next.focus();
+              next.click();
+            }}
+          >
             {Object.entries(tabs).map(([id, label]) => (
               <button
                 key={id}
@@ -324,7 +352,13 @@ export function App() {
           )}
           {problem &&
             (activeDialog ? createPortal(problem, activeDialog) : problem)}
-          <main className="app-main">{panel()}</main>
+          <main className="app-main">
+            {panel()}
+            {/* Preserve Qt's log filters between visits without polling off-tab. */}
+            <Activity mode={tab === 7 ? "visible" : "hidden"}>
+              <LogsPanel />
+            </Activity>
+          </main>
           <footer className="app-footer">
             <div className="line">
               <span
@@ -372,7 +406,7 @@ export function App() {
               role="status"
               className="toast"
               title={alert}
-              onClick={() => notify("")}
+              onClick={() => notice("")}
             >
               {alert}
             </button>
@@ -384,13 +418,31 @@ export function App() {
               choose={(path) => void file(picker, path)}
             />
           )}
-          {dialog === "Ignored" ? (
+          {updateFeedback && !dialog && !picker && !exportResult && (
             <Modal
-              title="Ignored Auctions (Double Click to Restore)"
-              close={close}
+              title={updateFeedback.title}
+              close={() => reportUpdate(undefined)}
             >
-              <Pending ignored />
+              <p>Version {version}</p>
+              <p>{updateFeedback.message}</p>
+              <div className="line end">
+                <Button onClick={() => reportUpdate(undefined)}>OK</Button>
+              </div>
             </Modal>
+          )}
+          {exportResult && !dialog && !picker && (
+            <Modal
+              title={exportResult.title}
+              close={() => reportExport(undefined)}
+            >
+              <p style={{ whiteSpace: "pre-line" }}>{exportResult.message}</p>
+              <div className="line end">
+                <Button onClick={() => reportExport(undefined)}>OK</Button>
+              </div>
+            </Modal>
+          )}
+          {dialog === "Alliances" ? (
+            <Alliances close={close} />
           ) : dialog === "Tools" ? (
             <Modal title="Tools" close={close}>
               <div className="tool-actions">
@@ -433,16 +485,29 @@ export function App() {
               </div>
             </Modal>
           ) : dialog === "Clear" ? (
-            <Confirm
-              title="Clear raid"
-              close={close}
-              accept={() => file("clear")}
-            >
-              Clear this raid? Cached players and kill timers will be kept.{" "}
-              {yes(options.backup_on_clear)
-                ? "A backup will be saved first."
-                : "Automatic backup is disabled."}
-            </Confirm>
+            <Modal title="Confirm Clear" close={close}>
+              <p>Are you sure you want to clear all data?</p>
+              <p>
+                Cached players and kill timers will be kept.{" "}
+                {yes(options.backup_on_clear)
+                  ? "A backup will be saved first."
+                  : "Automatic backup is disabled."}
+              </p>
+              <div className="line end">
+                <Button
+                  variant="danger"
+                  onClick={() => {
+                    close();
+                    void file("clear");
+                  }}
+                >
+                  OK
+                </Button>
+                <Button variant="secondary" onClick={close}>
+                  Cancel
+                </Button>
+              </div>
+            </Modal>
           ) : dialog === "Replay" ? (
             <Replay close={close} />
           ) : dialog === "Install" ? (
@@ -462,12 +527,7 @@ export function App() {
             </Modal>
           ) : (
             dialog && (
-              <Settings
-                key={dialog}
-                title={dialog}
-                close={close}
-                previewTheme={preview}
-              />
+              <Settings key={dialog} close={close} previewTheme={preview} />
             )
           )}
         </div>
@@ -477,15 +537,32 @@ export function App() {
 }
 
 function ReleaseNotes({ body }: { body: string }) {
+  const { error } = useRaid();
   // Render the subset used in GitHub release notes as text nodes, including any embedded HTML.
   const inline = (line: string) =>
     line
-      .split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
+      .split(
+        /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https:\/\/github\.com\/eq-p99-tools\/ninjalooter\/[^\s)]+\))/gi,
+      )
       .map((s, i) =>
         i % 2 === 0 ? (
           s
         ) : s.startsWith("`") ? (
           <code key={i}>{s.slice(1, -1)}</code>
+        ) : s.startsWith("[") ? (
+          <button
+            key={i}
+            type="button"
+            className="release-link"
+            title={s.slice(s.indexOf("](") + 2, -1)}
+            onClick={() =>
+              void invoke("open_release_link", {
+                url: s.slice(s.indexOf("](") + 2, -1),
+              }).catch(error)
+            }
+          >
+            {s.slice(1, s.indexOf("]("))}
+          </button>
         ) : (
           <strong key={i}>{s.slice(2, -2)}</strong>
         ),

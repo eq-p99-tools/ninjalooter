@@ -24,5 +24,8 @@ arboard = {version = "3", default-features = false}
 rodio = { version = "0.22", default-features = false, features = ["playback", "mp3", "wav"] }
 open = "5"
 
+[dev-dependencies]
+tempfile = "3"
+
 [features]
 custom-protocol = ["tauri/custom-protocol"]

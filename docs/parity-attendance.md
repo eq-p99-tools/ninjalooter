@@ -1,0 +1,13 @@
+# Attendance and roster interaction checks
+
+Run `pnpm exec vitest run src/Attendance.test.tsx src/App.test.tsx` and `cargo test -p ninjalooter replay_bounds --locked`. The React tests exercise the rendered controls with synthetic raids, mock desktop calls, and check visible state or the requested command and arguments. Each sortable grid test clicks every heading through its sort cycle and selects every fixture row.
+
+- [x] **Attendance Logs** — Toggle Show RaidTicks Only both ways. Select a tick, open it with double-click or Enter, toggle its RaidTick status, copy, send to Population Rolls and Raid Overview, and cancel, close or confirm deletion. Drag and double-click both pane dividers.
+- [x] **Attendance Record** — Sort all four columns, drag the first three dividers, collapse and expand alliance groups, select and remove players, and add or cancel a new player. Edit a name using Enter, Escape, blur and close. Retry a failed save. Toggle RaidTick.
+- [x] **Creditt and Gratss** — Select and ignore each message type. Open Apply Creditt by button and double-click. Check the default tick, change it, edit both names, review missing and existing players, close, cancel and apply. Check empty and missing tick cases.
+- [x] **Replay Attendance Log** — Change character and both dates, use all five presets, toggle full replay, scan and rescan, import in both modes, and cancel a scan or import. Check invalid dates, late file responses and retry. Verify the scanned file boundary and return to Attendance Logs.
+- [x] **Population Rolls** — Choose a saved roster, return to latest using the selector and both follow buttons, adjust two alliances independently, halve repeatedly, zero and reset. Check both copy commands against the preview.
+- [x] **Raid Overview** — Change and unpin the roster, filter each guild including guildless players, inspect class totals and empty classes, and select players.
+- [x] **Time of Death Tracking** — Collapse and reopen each fixture zone and island, select kills, search by mob and zone, clear the filter, then close, cancel or confirm clearing timers.
+
+The tests simulate pointer capture, viewport geometry for dragging, and window-close events. Native OS picker internals, physical clipboard contents and disk persistence are outside these UI tests. Qt widgets were also exercised offscreen. A separate headless Edge check measured the Show RaidTicks Only control at 127 px in a 146 px action column at both 855 × 800 and 720 × 540. The web dialogs retain themed controls and localized date fields. The population preview retains the added ranges, total and zero-count alliances.

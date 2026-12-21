@@ -1,0 +1,168 @@
+{
+  "dkp": {
+    "title": "Bid Detail - Belt of Iniquity",
+    "size": [
+      400,
+      400
+    ],
+    "columns": [
+      "Bid",
+      "Player"
+    ],
+    "initial": [
+      [
+        "25",
+        "Mary"
+      ],
+      [
+        "10",
+        "Bill"
+      ]
+    ],
+    "cancel": [
+      [
+        "25",
+        "Mary"
+      ],
+      [
+        "10",
+        "Bill"
+      ]
+    ],
+    "add": [
+      [
+        "45",
+        "Tim"
+      ],
+      [
+        "25",
+        "Mary"
+      ],
+      [
+        "10",
+        "Bill"
+      ]
+    ],
+    "rename": [
+      [
+        "45",
+        "Sam"
+      ],
+      [
+        "25",
+        "Mary"
+      ],
+      [
+        "10",
+        "Bill"
+      ]
+    ],
+    "edit": [
+      [
+        "25",
+        "Mary"
+      ],
+      [
+        "23",
+        "Sam"
+      ],
+      [
+        "10",
+        "Bill"
+      ]
+    ],
+    "remove": [
+      [
+        "25",
+        "Mary"
+      ],
+      [
+        "10",
+        "Bill"
+      ]
+    ]
+  },
+  "roll": {
+    "title": "Bid Detail - Platinum Disc",
+    "size": [
+      400,
+      400
+    ],
+    "columns": [
+      "Player",
+      "Roll"
+    ],
+    "initial": [
+      [
+        "Ogey",
+        "806"
+      ],
+      [
+        "Jim",
+        "0"
+      ]
+    ],
+    "cancel": [
+      [
+        "Ogey",
+        "806"
+      ],
+      [
+        "Jim",
+        "0"
+      ]
+    ],
+    "add": [
+      [
+        "Ogey",
+        "806"
+      ],
+      [
+        "Tim",
+        "500"
+      ],
+      [
+        "Jim",
+        "0"
+      ]
+    ],
+    "rename": [
+      [
+        "Ogey",
+        "806"
+      ],
+      [
+        "Sam",
+        "500"
+      ],
+      [
+        "Jim",
+        "0"
+      ]
+    ],
+    "edit": [
+      [
+        "Sam",
+        "888"
+      ],
+      [
+        "Ogey",
+        "806"
+      ],
+      [
+        "Jim",
+        "0"
+      ]
+    ],
+    "remove": [
+      [
+        "Ogey",
+        "806"
+      ],
+      [
+        "Jim",
+        "0"
+      ]
+    ]
+  }
+}
