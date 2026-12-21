@@ -131,18 +131,6 @@ function mount(data: Snapshot) {
           },
         };
       }
-      if (cmd === "browse_directory")
-        return {
-          folder: "/raid",
-          up: "/",
-          home: "/raid",
-          separator: "/",
-          rows: [
-            [false, "Logs"],
-            [true, "state.json"],
-          ],
-          suggestion: "",
-        };
       if (cmd === "file_action") {
         calls.push(args);
         return null;
@@ -314,7 +302,6 @@ const menuLabels = (name: string) =>
   );
 it("keeps Qt menu order and shortcuts with Theme in the Dark Mode slot", async () => {
   const data = fixture();
-  data.options["theme.native_file_dialogs"] = "true";
   const calls = mount(data);
   const bar = await screen.findByRole("menubar");
   expect(
@@ -349,7 +336,6 @@ it("keeps Qt menu order and shortcuts with Theme in the Dark Mode slot", async (
     "Auto-Switch Characters",
     "Confirm Exit",
     "Theme",
-    "Use Native File Dialogs",
     "Export in Eastern Time",
   ]);
   fireEvent.click(
@@ -521,44 +507,22 @@ describe("desktop dialogs", () => {
       proto.close = close;
     };
   });
-  it("loads a selected raid through the themed picker when native dialogs are off", async () => {
+  it("uses native dialogs even with an obsolete picker preference", async () => {
     const data = fixture();
     data.options["theme.native_file_dialogs"] = "false";
     const calls = mount(data);
-
     await screen.findByRole("menubar");
     fireEvent.keyDown(window, { key: "l", ctrlKey: true });
-    fireEvent.click(await screen.findByText("state.json"));
-    fireEvent.click(button("Open"));
+    fireEvent.click(menuItem("File"));
+    fireEvent.click(menuItem("Configure Log Directory"));
     await waitFor(() =>
-      expect(calls).toEqual([{ kind: "load", path: "/raid/state.json" }]),
+      expect(calls).toStrictEqual([{ kind: "load" }, { kind: "directory" }]),
     );
-  });
-
-  it("uses the next picker immediately after switching in Options", async () => {
-    const data = fixture();
-    data.options["theme.native_file_dialogs"] = "false";
-    const calls = mount(data);
-    await screen.findByRole("menubar");
-    const choose = () => {
-      fireEvent.click(menuItem("File"));
-      fireEvent.click(menuItem("Configure Log Directory"));
-    };
-    choose();
-    await screen.findByText("Select Log Directory");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(button("Settings…"));
+    expect(screen.queryByLabelText(/native file dialogs/i)).toBeNull();
+    expect(screen.queryByText(/operating system’s appearance/)).toBeNull();
     fireEvent.click(button("Cancel"));
-    fireEvent.click(menuItem("Options"));
-    fireEvent.click(
-      screen.getByRole("menuitemcheckbox", { name: "Use Native File Dialogs" }),
-    );
-    await waitFor(() =>
-      expect(data.options["theme.native_file_dialogs"]).toBe("true"),
-    );
-    choose();
-    await waitFor(() =>
-      expect(calls).toEqual([{ kind: "directory", path: undefined }]),
-    );
-    expect(screen.queryByText("Select Log Directory")).toBeNull();
   });
 
   it("passes the exact scanned prefix back on import", async () => {

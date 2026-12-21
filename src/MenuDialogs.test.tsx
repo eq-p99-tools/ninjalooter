@@ -40,7 +40,6 @@ const releaseURL = "https://github.com/eq-p99-tools/ninjalooter/tree/abc";
 const provenanceURL =
   "https://github.com/eq-p99-tools/ninjalooter/actions/runs/123";
 async function mount(
-  native = true,
   exportFile?: string | Error,
   monitorError = "",
   responses = new Map<string, unknown>(),
@@ -53,7 +52,6 @@ async function mount(
     error: null,
     monitor_error: monitorError,
     options: {
-      "theme.native_file_dialogs": String(native),
       "theme.mode": "system",
       allow_excel_export: "true",
       default_alliance: "Red",
@@ -134,35 +132,10 @@ async function mount(
       }
       if (cmd === "file_action")
         return args.kind === "directory"
-          ? (args.path ?? "/raid/logs")
+          ? "/raid/logs"
           : args.kind === "sound"
             ? "/raid/bell.wav"
             : null;
-      if (cmd === "browse_directory" && args.folder === "/offline")
-        throw new Error("Folder offline");
-      if (cmd === "browse_directory")
-        return {
-          folder: args.folder ?? "/raid",
-          up: "/",
-          home: "/raid",
-          separator: "/",
-          suggestion: "",
-          rows: [
-            [false, "logs"],
-            ...(args.kind === "directory"
-              ? []
-              : [
-                  [
-                    true,
-                    args.kind === "sound"
-                      ? "bell.wav"
-                      : args.kind === "load" || args.kind === "save"
-                        ? "state.json"
-                        : "prior.xlsx",
-                  ],
-                ]),
-          ],
-        };
       if (cmd === "clear_logs") logs = [];
       if (cmd === "get_recent_logs")
         return {
@@ -258,7 +231,6 @@ it("toggles each Qt check and both channel submenus independently", async () => 
     ["Options", "Always On Top", "always_on_top"],
     ["Options", "Auto-Switch Characters", "auto_swap_logfile"],
     ["Options", "Confirm Exit", "confirm_exit"],
-    ["Options", "Use Native File Dialogs", "theme.native_file_dialogs"],
     ["Options", "Export in Eastern Time", "export_time_in_eastern"],
     ["Bidding", "Restrict Bids to Alliance", "restrict_bids"],
     ["Bidding", "Restrict Export to Alliance", "restrict_export"],
@@ -355,8 +327,8 @@ it("cycles the tabs, checks for updates, follows trusted source links, and dispa
   expect(calls).toContainEqual(["install", { tag: "v2.1.0" }]);
 });
 
-it("keeps edits from all settings pages and uses the themed alert picker", async () => {
-  const { data } = await mount(false);
+it("keeps edits from all settings pages and uses the native alert picker", async () => {
+  const { data } = await mount();
   button("Settings…");
   button("Raid data");
   set("Class order", "Warrior,Monk");
@@ -372,7 +344,11 @@ it("keeps edits from all settings pages and uses the themed alert picker", async
   set("Roll award", "You won {item}");
   button("Alert details");
   fireEvent.click(screen.getAllByText("Browse")[0]);
-  fireEvent.doubleClick(await screen.findByText("bell.wav"));
+  await waitFor(() =>
+    expect((screen.getByLabelText("New drop") as HTMLInputElement).value).toBe(
+      "/raid/bell.wav",
+    ),
+  );
   button("Save");
   await waitFor(() =>
     expect(data.options).toMatchObject({
@@ -409,13 +385,10 @@ it("preserves all Logs toolbar choices when switching away and back", async () =
   );
 });
 
-it("dispatches themed exports and Tools actions with suffixes and explicit clear confirmation", async () => {
-  const { calls } = await mount(false);
+it("dispatches native exports and Tools actions with explicit clear confirmation", async () => {
+  const { calls } = await mount();
   for (const key of ["e", "p", "s"]) {
     fireEvent.keyDown(window, { ctrlKey: true, key });
-    await screen.findByText(key === "s" ? "state.json" : "prior.xlsx");
-    set("File name", "copy");
-    button("Save");
   }
   button("Tools…");
   button("Refresh item rules");
@@ -428,30 +401,28 @@ it("dispatches themed exports and Tools actions with suffixes and explicit clear
     expect(
       calls.filter(([cmd]) => cmd === "file_action").map(([, args]) => args),
     ).toEqual([
-      { kind: "excel", path: "/raid/copy.xlsx" },
-      { kind: "eqdkp", path: "/raid/copy.xlsx" },
-      { kind: "save", path: "/raid/copy.json" },
-      { kind: "sheet", path: undefined },
-      { kind: "clear", path: undefined },
+      { kind: "excel" },
+      { kind: "eqdkp" },
+      { kind: "save" },
+      { kind: "sheet" },
+      { kind: "clear" },
     ]),
   );
   expect(calls.some(([cmd]) => cmd === "hide_to_tray")).toBe(true);
 });
 
-it("does not select a stale file when a folder is unavailable and retries on Go", async () => {
-  const { calls } = await mount(false);
+it("leaves the log directory unchanged on cancel and retries the native chooser", async () => {
+  const { calls, responses, data } = await mount();
+  responses.set("file_action", null);
   menu("File");
-  menu("Load State");
-  await screen.findByText("state.json");
-  set("Folder path", "/offline");
-  button("Go");
-  await screen.findByText(/Folder offline/);
-  button("Go");
-  await screen.findByText(/Folder offline/);
-  expect(calls.filter(([cmd]) => cmd === "browse_directory")).toHaveLength(3);
-  fireEvent.doubleClick(screen.getByText("state.json"));
-  expect(calls.some(([cmd]) => cmd === "file_action")).toBe(false);
-  button("Cancel");
+  menu("Configure Log Directory");
+  expect(calls).toContainEqual(["file_action", { kind: "directory" }]);
+  expect(calls.some(([cmd]) => cmd === "configure")).toBe(false);
+  responses.set("file_action", "/raid/new");
+  menu("File");
+  menu("Configure Log Directory");
+  await waitFor(() => expect(data.options.logdir).toBe("/raid/new"));
+  expect(calls.filter(([cmd]) => cmd === "configure")).toHaveLength(1);
 });
 
 it.each([
@@ -460,7 +431,7 @@ it.each([
 ] as const)(
   "shows the Qt export result for %s",
   async (result, title, expected) => {
-    await mount(true, result);
+    await mount(result);
     menu("File");
     menu("Export to EQDKPlus");
     const dialog = await screen.findByRole("dialog", { name: title });
@@ -581,7 +552,6 @@ it("edits every checkbox, list and field in Settings and retries a rejected save
     "auto_swap_logfile",
     "confirm_exit",
     "export_time_in_eastern",
-    "theme.native_file_dialogs",
   ]);
   dialogClick("Bidding");
   for (const channel of ["gu", "say", "auc", "ooc", "tell", "shout"])
@@ -714,76 +684,33 @@ it("selects both alliance lists, rejects reserved tokens, cancels prompts and ke
   dialogClick("Close");
 });
 
-it("uses directory navigation, app folder, Up, Go, explicit selection, file open and cancel", async () => {
-  const { calls } = await mount(false, undefined, "Log directory unavailable");
+it("uses the native chooser from the status bar, File and Tools", async () => {
+  const { calls, data } = await mount(undefined, "Log directory unavailable");
   button("Choose log directory");
-  const path = () => screen.getByLabelText("Folder path") as HTMLInputElement;
-  fireEvent.click(await screen.findByText("▸ logs"));
-  await waitFor(() => expect(path().value).toBe("/raid/logs"));
-  button("Up");
-  await waitFor(() => expect(path().value).toBe("/"));
-  button("App folder");
-  await waitFor(() => expect(path().value).toBe("/raid"));
-  fill("Folder path", "/raid/new");
-  button("Go");
-  await screen.findByText("▸ logs");
-  button("Select folder");
-  await waitFor(() =>
-    expect(calls).toContainEqual([
-      "configure",
-      { changes: { logdir: "/raid/new" } },
-    ]),
-  );
+  await waitFor(() => expect(data.options.logdir).toBe("/raid/logs"));
   menu("File");
   menu("Load State");
-  fireEvent.click(await screen.findByText("state.json"));
-  button("Open");
-  await waitFor(() =>
-    expect(calls).toContainEqual([
-      "file_action",
-      { kind: "load", path: "/raid/state.json" },
-    ]),
-  );
   button("Tools…");
   button("Save a copy… (Ctrl+S)");
-  await screen.findByText("state.json");
-  fill("File name", "../copy");
-  button("Save");
-  await screen.findByText("Enter a file name in this folder.");
-  fill("File name", "copy.json");
-  button("Save");
-  await waitFor(() =>
-    expect(calls).toContainEqual([
-      "file_action",
-      { kind: "save", path: "/raid/copy.json" },
-    ]),
-  );
   menu("File");
   menu("Export to Excel");
-  await screen.findByText("prior.xlsx");
-  button("Cancel");
-  expect(
-    calls.some(
-      ([cmd, args]) =>
-        cmd === "file_action" && (args as { kind: string }).kind === "excel",
-    ),
-  ).toBe(false);
+  expect(calls.filter(([cmd]) => cmd === "file_action")).toStrictEqual([
+    ["file_action", { kind: "directory" }],
+    ["file_action", { kind: "load" }],
+    ["file_action", { kind: "save" }],
+    ["file_action", { kind: "excel" }],
+  ]);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("handles canceled native pickers and unsuccessful actions without losing the app", async () => {
   const { calls, fail } = await mount();
   menu("File");
   menu("Load State");
-  expect(calls).toContainEqual([
-    "file_action",
-    { kind: "load", path: undefined },
-  ]);
+  expect(calls).toContainEqual(["file_action", { kind: "load" }]);
   menu("File");
   menu("Export to Excel");
-  expect(calls).toContainEqual([
-    "file_action",
-    { kind: "excel", path: undefined },
-  ]);
+  expect(calls).toContainEqual(["file_action", { kind: "excel" }]);
   fail.add("load");
   menu("File");
   menu("Load State");
@@ -873,47 +800,35 @@ it("recovers a failed log read, checks all five thresholds and clears the buffer
   expect(calls.some(([cmd]) => cmd === "clear_logs")).toBe(true);
 });
 
-it("closes dialogs via their title bars and cancels nested sound selection without saving", async () => {
-  const { calls } = await mount(false);
-  for (const action of [
-    "Load State",
-    "Configure Log Directory",
-    "Clear Data",
-    "Export to Excel",
-    "Export to EQDKPlus",
-  ]) {
-    menu("File");
-    menu(action);
-    button("Close");
-    expect(screen.queryByRole("dialog")).toBeNull();
-  }
+it("keeps an edited sound when the native picker is canceled and discards it on Close", async () => {
+  const { calls, responses } = await mount();
+  menu("File");
+  menu("Clear Data");
+  button("Close");
   button("Tools…");
   button("Close");
   button("Settings…");
   button("Alert details");
   const sound = screen.getByLabelText("New drop") as HTMLInputElement;
   fill("New drop", "/raid/original.wav");
+  responses.set("file_action", null);
   fireEvent.click(screen.getAllByText("Browse")[0]);
-  await screen.findByText("bell.wav");
-  dialogClick("Cancel", "Choose Alert Sound");
+  await waitFor(() =>
+    expect(calls).toContainEqual(["file_action", { kind: "sound" }]),
+  );
   expect(sound.value).toBe("/raid/original.wav");
-  button("Cancel");
-  expect(
-    calls.filter(([cmd]) => ["configure", "file_action"].includes(cmd)),
-  ).toHaveLength(0);
+  button("Close");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(calls.some(([cmd]) => cmd === "configure")).toBe(false);
 });
 
 it("distinguishes disabled, canceled, failed and successful export or clear actions", async () => {
-  const { calls, data, fail } = await mount(false, "/raid/prior.xlsx");
+  const { calls, data, fail } = await mount("/raid/prior.xlsx");
   menu("File");
   menu("Export to Excel");
-  fireEvent.doubleClick(await screen.findByText("prior.xlsx"));
   await screen.findByRole("dialog", { name: "Export Complete" });
   button("Close");
-  expect(calls).toContainEqual([
-    "file_action",
-    { kind: "excel", path: "/raid/prior.xlsx" },
-  ]);
+  expect(calls).toContainEqual(["file_action", { kind: "excel" }]);
   fail.add("clear");
   menu("File");
   menu("Clear Data");
@@ -1008,7 +923,7 @@ it.each([
     const responses = new Map<string, unknown>([
       ["history", { notes, update: null }],
     ]);
-    const { calls } = await mount(true, undefined, "", responses);
+    const { calls } = await mount(undefined, "", responses);
     await screen.findByText(
       notes.length ? "Current build" : "No release notes available.",
     );
@@ -1028,7 +943,7 @@ it("keeps a manual check newer than a late startup response", async () => {
     finish = resolve;
   });
   const responses = new Map<string, unknown>([["history", startup]]);
-  const { calls } = await mount(true, undefined, "", responses);
+  const { calls } = await mount(undefined, "", responses);
   button("Tools…");
   responses.delete("history");
   dialogClick("Check for updates", "Tools");

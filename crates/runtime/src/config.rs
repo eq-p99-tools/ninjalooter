@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(cfg.settings.minimum_dkp, 9);
         assert_eq!(cfg.options["bid_message_new"], "{item} {min} ");
         assert_eq!(cfg.options["theme.mode"], "light");
-        assert!(!cfg.enabled("theme.native_file_dialogs"));
+        assert!(!cfg.options.contains_key("theme.native_file_dialogs"));
         cfg.change(
             root,
             [

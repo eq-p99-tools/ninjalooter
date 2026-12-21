@@ -159,7 +159,7 @@ For a manual check, select a directory containing a copy of the fixture lines in
 
 ### Menus
 
-Check the four top-level menus, all three Bidding submenus and the tray against `ninjalooter/ui/menu_bar.py` and `ninjalooter/ui/window.py`. Keep the labels, order, shortcuts, separators and disabled states except for **Options → Theme**, which replaces Dark Mode. **Options → Use Native File Dialogs** selects the system file chooser. It defaults to on unless the INI explicitly disables it. Toggle the option and open **File → Configure Log Directory** again to verify the change. Switching directories must update the character and start reading new lines without restarting or replaying historical lines.
+Check the four top-level menus, all three Bidding submenus and the tray against `ninjalooter/ui/menu_bar.py` and `ninjalooter/ui/window.py`. Keep the labels, order, shortcuts, separators and disabled states except for **Options → Theme**, which replaces Dark Mode, and the retired **Use Native File Dialogs** toggle. All file and folder pickers use the operating system, even with an old INI that disabled native dialogs. Open **File → Configure Log Directory** and check both cancel and selection. Switching directories must update the character and start reading new lines without restarting or replaying historical lines.
 
 **Settings…** separates advanced options from settings available in the menus. Preview a theme in **Options**, then cancel to restore the saved theme. **Tools…** contains **Save a copy…**, **Refresh item rules**, **Check for updates** and **Hide to tray**. Ctrl+S still saves a copy.
 

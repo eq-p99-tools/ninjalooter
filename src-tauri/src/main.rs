@@ -1,7 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
-mod picker;
 mod replay_bounds;
 
 use anyhow::{ensure, Context, Result};
@@ -232,53 +231,37 @@ async fn file_action(
     window: tauri::WebviewWindow,
     state: State<'_, Desktop>,
     kind: String,
-    path: Option<PathBuf>,
 ) -> Reply<Option<String>> {
     background(state, move |d| {
-        let dir = d.lock().directory();
-        let root = d.lock().root.clone();
-        if let Some(p) = &path {
-            ensure!(
-                !d.lock().config.enabled("theme.native_file_dialogs"),
-                "Use the native picker"
-            );
-            picker::validate(&kind, p)?;
-        }
         let dialog = rfd::FileDialog::new().set_parent(&window);
         match kind.as_str() {
             "directory" => {
-                return Ok(path
-                    .or_else(|| {
-                        dialog
-                            .set_title("Select Log Directory")
-                            .set_directory(dir)
-                            .pick_folder()
-                    })
-                    .map(|p| p.display().to_string()))
+                let dir = d.lock().directory();
+                return Ok(dialog
+                    .set_title("Select Log Directory")
+                    .set_directory(dir)
+                    .pick_folder()
+                    .map(|p| p.display().to_string()));
             }
             "sound" => {
-                return Ok(path
-                    .or_else(|| {
-                        dialog
-                            .set_title("Select Alert Sound")
-                            .add_filter("Alert audio", &["wav", "mp3"])
-                            .pick_file()
-                    })
+                return Ok(dialog
+                    .set_title("Select Alert Sound")
+                    .add_filter("Alert audio", &["wav", "mp3"])
+                    .pick_file()
                     .map(|p| p.display().to_string()))
             }
             "load" => {
-                if let Some(p) = path.or_else(|| {
-                    dialog
-                        .set_title("Open Statefile")
-                        .set_directory(root)
-                        .add_filter("Raid save", &["json"])
-                        .pick_file()
-                }) {
-                    let _writer = d.writer.lock().expect("save writer");
-                    d.editing()?.load(&p)?;
-                } else {
+                let root = d.lock().root.clone();
+                let Some(path) = dialog
+                    .set_title("Open Statefile")
+                    .set_directory(root)
+                    .add_filter("Raid save", &["json"])
+                    .pick_file()
+                else {
                     return Ok(None);
-                }
+                };
+                let _writer = d.writer.lock().expect("save writer");
+                d.editing()?.load(&path)?;
             }
             "clear" => {
                 let _writer = d.writer.lock().expect("save writer");
@@ -286,47 +269,34 @@ async fn file_action(
             }
             "sheet" => sheet(d)?,
             "save" | "eqdkp" | "excel" => {
-                let ext = picker::extension(&kind);
-                let chosen = if let Some(p) = path {
-                    if p.try_exists()?
-                        && rfd::MessageDialog::new()
-                            .set_title("Replace existing file?")
-                            .set_description(format!("Replace {}?", p.display()))
-                            .set_buttons(rfd::MessageButtons::YesNo)
-                            .show()
-                            != rfd::MessageDialogResult::Yes
-                    {
-                        return Ok(None);
-                    }
-                    Some(p)
-                } else {
-                    let (title, filter) = match kind.as_str() {
-                        "excel" => ("Export to Excel", "Excel Spreadsheet"),
-                        "eqdkp" => ("Export to EQDKPlus", "Excel Spreadsheet"),
-                        _ => ("Save a Copy", "Raid save"),
-                    };
-                    dialog
-                        .set_title(title)
-                        .add_filter(filter, &[ext])
-                        .set_file_name(picker::suggestion(&kind))
-                        .save_file()
+                let (title, filter, ext) = match kind.as_str() {
+                    "excel" => ("Export to Excel", "Excel Spreadsheet", "xlsx"),
+                    "eqdkp" => ("Export to EQDKPlus", "Excel Spreadsheet", "xlsx"),
+                    _ => ("Save a Copy", "Raid save", "json"),
                 };
-                if let Some(path) = chosen {
-                    let (save, cfg) = {
-                        let s = d.lock();
-                        ensure!(s.load_error.is_none(), "Recording paused");
-                        (s.saved(), s.config.clone())
-                    };
-                    let bytes = match kind.as_str() {
-                        "save" => serde_json::to_vec(&save)?,
-                        "eqdkp" => export::eqdkp(&save.raid, &cfg)?,
-                        _ => export::excel(&save.raid, &cfg)?,
-                    };
-                    storage::atomic(&path, &bytes)?;
-                    return Ok(Some(path.display().to_string()));
-                } else {
+                let timestamp = ninjalooter_runtime::now()
+                    .strftime("%Y%m%d-%H%M%S")
+                    .to_string();
+                let Some(path) = dialog
+                    .set_title(title)
+                    .add_filter(filter, &[ext])
+                    .set_file_name(format!("NinjaLooter-{kind}-{timestamp}.{ext}"))
+                    .save_file()
+                else {
                     return Ok(None);
-                }
+                };
+                let (save, cfg) = {
+                    let s = d.lock();
+                    ensure!(s.load_error.is_none(), "Recording paused");
+                    (s.saved(), s.config.clone())
+                };
+                let bytes = match kind.as_str() {
+                    "save" => serde_json::to_vec(&save)?,
+                    "eqdkp" => export::eqdkp(&save.raid, &cfg)?,
+                    _ => export::excel(&save.raid, &cfg)?,
+                };
+                storage::atomic(&path, &bytes)?;
+                return Ok(Some(path.display().to_string()));
             }
             _ => anyhow::bail!("Unknown file action"),
         }
@@ -793,7 +763,6 @@ fn main() {
             import_log,
             cancel_import,
             file_action,
-            picker::browse_directory,
             hide_to_tray,
             wiki,
             history,

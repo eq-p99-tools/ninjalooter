@@ -18,10 +18,8 @@
               { "key": "always_on_top", "label": "Always on top", "kind": "checkbox", "default": "false" },
               { "key": "auto_swap_logfile", "label": "Auto-switch characters", "kind": "checkbox", "default": "true" },
               { "key": "confirm_exit", "label": "Confirm exit", "kind": "checkbox", "default": "true" },
-              { "key": "export_time_in_eastern", "label": "Export in Eastern time", "kind": "checkbox", "default": "true" },
-              { "key": "theme.native_file_dialogs", "label": "Use native file dialogs", "kind": "checkbox", "default": "true" }
-            ],
-            "description": "Native file dialogs use your operating system’s appearance. Turn this off to use NinjaLooter’s theme."
+              { "key": "export_time_in_eastern", "label": "Export in Eastern time", "kind": "checkbox", "default": "true" }
+            ]
           }
         ]
       },

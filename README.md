@@ -33,8 +33,8 @@ themes. The other advanced pages cover auction timing, item rules, messages
 and alert sounds. **Tools…** includes saving a copy and refreshing item rules.
 
 **File → Configure Log Directory** starts watching the new folder immediately.
-Native file dialogs are on by default. Turn off **Options → Use Native File
-Dialogs** to use NinjaLooter’s themed picker.
+NinjaLooter uses your operating system’s file picker for log folders, raid
+files, exports and alert sounds.
 
 See [the port notes](docs/rust-port.md) for behavior changes, tests and packaging.
 

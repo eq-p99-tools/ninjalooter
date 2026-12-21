@@ -125,7 +125,6 @@ export function MenuBar({
           run: () => config({ "theme.mode": value }),
         })),
       },
-      toggle("Use &Native File Dialogs", "theme.native_file_dialogs"),
       toggle("Export in &Eastern Time", "export_time_in_eastern"),
     ],
     [

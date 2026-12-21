@@ -765,19 +765,23 @@ fn title_follows_the_monitored_log_and_recovers_after_directory_loss() {
 }
 
 #[test]
-fn native_dialogs_are_default_and_respect_an_explicit_opt_out() {
+fn obsolete_picker_preference_is_ignored_and_preserved_for_legacy_clients() {
     let dir = tempdir().unwrap();
-    assert!(Config::open(dir.path())
+    let path = dir.path().join("ninjalooter.ini");
+    fs::write(&path, "[theme]\nnative_file_dialogs = false\n").unwrap();
+    let cfg = Config::open(dir.path()).unwrap();
+    assert!(!cfg.options.contains_key("theme.native_file_dialogs"));
+    assert!(cfg
+        .change(
+            dir.path(),
+            [("theme.native_file_dialogs".into(), "true".into())].into()
+        )
+        .is_err());
+    cfg.change(dir.path(), [("theme.mode".into(), "dark".into())].into())
+        .unwrap();
+    assert!(fs::read_to_string(path)
         .unwrap()
-        .enabled("theme.native_file_dialogs"));
-    fs::write(
-        dir.path().join("ninjalooter.ini"),
-        "[theme]\nnative_file_dialogs = false\n",
-    )
-    .unwrap();
-    assert!(!Config::open(dir.path())
-        .unwrap()
-        .enabled("theme.native_file_dialogs"));
+        .contains("native_file_dialogs = false"));
 }
 
 #[test]

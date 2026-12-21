@@ -16,7 +16,6 @@ import { ThemeModeSchema } from "./ipc/schemas";
 import { Button } from "./components";
 import { LogsPanel } from "./features/logs";
 import { MenuBar } from "./MenuBar";
-import { FilePicker, type PickKind, needsPicker } from "./FilePicker";
 import { Bidding } from "./Bidding";
 import { Attendance } from "./Attendance";
 import { Population, Overview, Timers } from "./Rosters";
@@ -59,12 +58,10 @@ export function App() {
   } = useController();
   const [dialog, open] = useState<Dialog>();
   const [previewTheme, preview] = useState<string>();
-  const [picker, pick] = useState<PickKind>();
   const [exportResult, reportExport] = useState<{
     title: string;
     message: string;
   }>();
-  const nativeDialogs = data?.options["theme.native_file_dialogs"] ?? "true";
   const [monitor, warning] = useState("");
   const [news, publish] = useState<News>();
   const [offline, status] = useState("");
@@ -128,22 +125,14 @@ export function App() {
     };
   }, [notice, updates]);
   const file = useCallback(
-    async (kind: string, pathOverride?: string) => {
-      if (!pathOverride && !yes(nativeDialogs) && needsPicker(kind)) {
-        pick(kind);
-        return;
-      }
-      pick(undefined);
+    async (kind: string) => {
       const exporting = kind === "excel" || kind === "eqdkp";
       try {
         if (kind === "quit") {
           await invoke("exit_app");
           return;
         }
-        const path = await invoke<string | null>("file_action", {
-          kind,
-          path: pathOverride,
-        });
+        const path = await invoke<string | null>("file_action", { kind });
         if (!path) return;
         if (kind === "directory")
           await invoke("configure", { changes: { logdir: path } });
@@ -164,15 +153,13 @@ export function App() {
         else error(e);
       }
     },
-    [error, notice, refresh, nativeDialogs],
+    [error, notice, refresh],
   );
-  // Shortcuts must use the same picker preference as the visible menu,
-  // including the first frame after loading or saving settings.
+  // Keep shortcuts in sync with visible actions, including after a settings change.
   useLayoutEffect(() => {
     function shortcut(e: KeyboardEvent) {
       if (
         dialog ||
-        picker ||
         document.querySelector("dialog[open]") ||
         e.altKey ||
         !(e.ctrlKey || e.metaKey)
@@ -203,14 +190,7 @@ export function App() {
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [
-    dialog,
-    picker,
-    data?.options.allow_excel_export,
-    data?.view.tab,
-    file,
-    view,
-  ]);
+  }, [dialog, data?.options.allow_excel_export, data?.view.tab, file, view]);
   if (!data || !controller)
     return <p className="empty-line">{failure || "Loading raid…"}</p>;
   const { options, log, version, raid } = data;
@@ -420,14 +400,7 @@ export function App() {
               {alert}
             </button>
           )}
-          {picker && (
-            <FilePicker
-              kind={picker}
-              close={() => pick(undefined)}
-              choose={(path) => void file(picker, path)}
-            />
-          )}
-          {updateFeedback && !dialog && !picker && !exportResult && (
+          {updateFeedback && !dialog && !exportResult && (
             <Modal
               title={updateFeedback.title}
               close={() => reportUpdate(undefined)}
@@ -439,7 +412,7 @@ export function App() {
               </div>
             </Modal>
           )}
-          {exportResult && !dialog && !picker && (
+          {exportResult && !dialog && (
             <Modal
               title={exportResult.title}
               close={() => reportExport(undefined)}

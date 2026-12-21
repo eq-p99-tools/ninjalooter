@@ -655,27 +655,6 @@ input[type="checkbox"] {
   }
 }
 
-.file-list {
-  height: min(48vh, 380px);
-  overflow: auto;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-}
-.file-list button {
-  display: block;
-  width: 100%;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  background: transparent;
-  border: 0;
-  padding: 5px 8px;
-  text-align: left;
-}
-.file-list button:hover,
-.file-list button.selected {
-  background: var(--blocked);
-}
 .picker-input {
   background: var(--bg-input);
   color: inherit;
