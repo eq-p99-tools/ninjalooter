@@ -41,6 +41,7 @@ NinjaLooter uses your operating system’s file picker for log folders, raid
 files, exports and alert sounds.
 
 See [the port notes](docs/rust-port.md) for behavior changes, tests and packaging.
+For player-facing changes, [add a release note](changelog.d/README.md) to your pull request.
 
 ## Python reference app
 

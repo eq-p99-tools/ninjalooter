@@ -1,0 +1,2 @@
+- A roll of zero counts as the player’s first roll. Rerolls are ignored.
+- Fixed an issue that could silence alerts during long raids.
