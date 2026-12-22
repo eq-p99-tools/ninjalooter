@@ -171,6 +171,8 @@ Release titles use the full version without the leading `v` or app name. For exa
 
 macOS jobs are off by default. Set the GitHub Actions repository variable `ENABLE_MACOS` to `true` before starting a run to add macOS to CI and tagged releases. A normal draft contains the Windows ZIP, Linux AppImage and `SHA256SUMS`. When macOS is enabled, the draft also requires the signed and notarized DMG. A failed or skipped Mac build or signing job then blocks the draft.
 
+CI and the pull request notes preview follow the shared `v1` tag. The release workflow uses a full commit SHA for the build, signing and draft notes.
+
 Add [release note fragments](../releasenotes/README.md) with player-facing changes. The [read-only pull request check](../.github/workflows/release-notes.yml) validates them. The shared workflow uses Reno to build each candidate’s notes from changes since the previous candidate in the same series, falling back to the previous stable release. Stable releases collect all changes since the previous stable release, including the one-time `releasenotes/notes/rollup/` entries for earlier candidates. Keep fragments in Git and make corrections in the repository before tagging.
 
 The shared draft job appends [setup instructions](../.github/RELEASE_FOOTER.md) and links to the source, build and full changelog. Check the generated draft before publishing.
