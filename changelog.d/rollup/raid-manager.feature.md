@@ -1,6 +1,0 @@
-- **Upgrading from 1.x** — Run NinjaLooter 2 in your existing folder, or copy `ninjalooter.ini` and `state.json` to the new folder before you start. Version 2 saves to `state-v2.json` and leaves your original raid save untouched.
-- **Settings…** lets you change bid messages, minimum DKP and alert sounds without editing the INI file. Edit guilds and alliances under **Bidding → Alliance**.
-- **Population Rolls** can use a saved `/who`. Select a tick in **Attendance Logs** and click **Use for Pop Roll**.
-- **Options → Theme** lets you choose from eight themes or follow your system’s light or dark mode.
-- The new **Logs** tab shows diagnostic messages for troubleshooting.
-- NinjaLooter is now available as a Linux AppImage alongside the Windows ZIP.

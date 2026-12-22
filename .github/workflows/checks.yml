@@ -29,17 +29,17 @@ jobs:
           persist-credentials: false
           # The Windows differential test extracts the pinned Python reference.
           fetch-depth: ${{ runner.os == 'Windows' && '0' || '1' }}
-      - uses: eq-p99-tools/release-workflows/actions/rust-ci@d131c1041639f9f50cd7aabe7edf6bf1f9b57b00
+      - uses: eq-p99-tools/release-workflows/actions/rust-ci@c1ccc7fe16de32721fb0c68ede5bc0c07f39c2e0
         with:
           components: rustfmt,clippy
-      - uses: eq-p99-tools/release-workflows/actions/tauri-frontend@d131c1041639f9f50cd7aabe7edf6bf1f9b57b00
+      - uses: eq-p99-tools/release-workflows/actions/tauri-frontend@c1ccc7fe16de32721fb0c68ede5bc0c07f39c2e0
         with:
           manager: pnpm
           check: 'true'
       - name: Compare complete table rows against Qt
         if: runner.os == 'Windows'
         run: node scripts/check-rows.mjs
-      - uses: eq-p99-tools/release-workflows/actions/tauri-checks@d131c1041639f9f50cd7aabe7edf6bf1f9b57b00
+      - uses: eq-p99-tools/release-workflows/actions/tauri-checks@c1ccc7fe16de32721fb0c68ede5bc0c07f39c2e0
         with:
           linux-audio-xdo: 'true'
       - name: Compare live raids, interactions and screenshots against Qt

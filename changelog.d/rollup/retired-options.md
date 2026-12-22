@@ -1,1 +1,0 @@
-- Removed Raid Groups, bid cap reminders for alts and second mains, and Google Sheets imports. For per-item minimums and restrictions, use `item_data.json`.
