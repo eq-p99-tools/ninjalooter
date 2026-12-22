@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Button } from "./components";
+export { Confirm, MessageBox, Modal } from "./Modal";
 
 export const dropChannels = ["say", "ooc", "auc", "shout", "gu"];
 export const bidChannels = [...dropChannels, "tell"];
@@ -134,81 +134,6 @@ export type Controller = {
 export const RaidContext = createContext<Controller | null>(null);
 export function useRaid() {
   return useContext(RaidContext)!;
-}
-export function Modal({
-  title,
-  close,
-  children,
-  busy = false,
-}: {
-  title: string;
-  close: () => void;
-  children: ReactNode;
-  busy?: boolean;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current!;
-    d.showModal();
-    d.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
-    return () => d.close();
-  }, []);
-  return (
-    <dialog
-      className="raid-dialog"
-      ref={ref}
-      aria-label={title}
-      onCancel={(e) => {
-        e.preventDefault();
-        if (!busy) close();
-      }}
-    >
-      <div className="line">
-        <h2>{title}</h2>
-        <span className="fill" />
-        <Button
-          variant="secondary"
-          disabled={busy}
-          aria-label="Close"
-          onClick={close}
-        >
-          ×
-        </Button>
-      </div>
-      {children}
-    </dialog>
-  );
-}
-export function Confirm({
-  title,
-  children,
-  close,
-  accept,
-}: {
-  title: string;
-  children: ReactNode;
-  close: () => void;
-  accept: () => void;
-}) {
-  return (
-    <Modal title={title} close={close}>
-      <p>{children}</p>
-      <div className="line end">
-        <Button variant="secondary" onClick={close}>
-          Cancel
-        </Button>
-        <Button
-          variant="danger"
-          onClick={() => {
-            close();
-            accept();
-          }}
-        >
-          {title}
-        </Button>
-      </div>
-    </Modal>
-  );
 }
 export function Box({
   title,

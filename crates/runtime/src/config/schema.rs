@@ -47,11 +47,7 @@ struct Field {
 enum Kind {
     Checkbox,
     Text,
-    Integer {
-        max: u32,
-        #[serde(default)]
-        optional: bool,
-    },
+    Integer { max: u32 },
     Targets,
     Theme,
     Channel,
@@ -79,13 +75,12 @@ pub(super) fn defaults() -> Options {
 
 pub(super) fn validate_numbers(options: &Options) -> Result<()> {
     for field in FIELDS.iter() {
-        if let Kind::Integer { max, optional } = field.kind {
+        if let Kind::Integer { max } = field.kind {
             let value = &options[&field.key];
             ensure!(
-                (optional && value.is_empty()) || value.parse::<u32>().is_ok_and(|n| n <= max),
-                "{} must be a whole number from 0 to {max}{}",
-                field.label,
-                if optional { " or blank" } else { "" }
+                value.parse::<u32>().is_ok_and(|n| n <= max),
+                "{} must be a whole number from 0 to {max}",
+                field.label
             );
         }
     }
@@ -134,18 +129,12 @@ mod tests {
             ("min_bid_time", "999999", "1000000"),
             ("kill_timer_ttl_days", "0", "-1"),
             ("alerts.max_raidtick_reminders", "0", "1000000"),
-            ("alerts.alt_reminder_dkp", "", "1.5"),
-            (
-                "alerts.second_main_reminder_dkp",
-                "4294967295",
-                "4294967296",
-            ),
+            ("alerts.max_raidtick_reminders", "1", "1.5"),
             ("min_dkp.default", "0", ""),
             ("drop_cooldown", "4294967295", "4294967296"),
             ("numbers", "1, 2,", "1,0"),
         ] {
-            cfg.prepare(root, [(key.into(), valid.into())].into())
-                .unwrap();
+            cfg.prepare([(key.into(), valid.into())].into()).unwrap();
             assert!(
                 cfg.change(root, [(key.into(), invalid.into())].into())
                     .is_err(),

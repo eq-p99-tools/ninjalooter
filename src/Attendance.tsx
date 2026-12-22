@@ -387,7 +387,7 @@ function Credit({ m, close }: { m: Message; close: () => void }) {
           )}
         </div>
         <div className="line end">
-          <Button type="submit" disabled={!tick || !name}>
+          <Button data-initial-focus type="submit" disabled={!tick || !name}>
             OK
           </Button>
           <Button variant="secondary" onClick={close}>

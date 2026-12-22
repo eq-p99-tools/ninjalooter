@@ -6,7 +6,11 @@ mod replay_bounds;
 
 use anyhow::{ensure, Context, Result};
 use ninjalooter_runtime::{
-    actions::Action, config::Options, export, releases, replay, session::Session, storage, tail,
+    actions::Action,
+    config::{load_item_rules, Options},
+    export, releases, replay,
+    session::Session,
+    storage, tail,
 };
 use serde_json::{json, Value};
 use std::{
@@ -66,6 +70,16 @@ impl Desktop {
             "NinjaLooter is closing"
         );
         Ok(session)
+    }
+    fn reload_items(&self) -> Result<()> {
+        let root = self.lock().root.clone();
+        let items = load_item_rules(&root)?;
+        let mut s = self.editing()?;
+        s.config.settings.items = items.clone();
+        s.engine.settings.items = items;
+        s.revision += 1;
+        s.log("INFO", "Item rules refreshed");
+        Ok(())
     }
     fn try_exit(&self, confirm: impl FnOnce() -> bool) -> Result<bool> {
         let ask = self.lock().config.enabled("confirm_exit");
@@ -143,27 +157,6 @@ async fn act(state: State<'_, Desktop>, action: Action) -> Reply<Option<String>>
         Ok(text)
     })
     .await
-}
-fn sheet(d: &Desktop) -> Result<()> {
-    let (mut cfg, root) = {
-        let s = d.lock();
-        (s.config.clone(), s.root.clone())
-    };
-    cfg.load_rules(&root)?;
-    let items = cfg.settings.items.clone();
-    let mut s = d.lock();
-    if cfg
-        .options
-        .iter()
-        .filter(|(k, _)| k.starts_with("min_dkp."))
-        .all(|(k, v)| s.config.options[k] == *v)
-    {
-        s.config.settings.items = items.clone();
-        s.engine.settings.items = items;
-        s.revision += 1;
-        s.log("INFO", "Item rules refreshed");
-    }
-    Ok(())
 }
 #[tauri::command]
 async fn configure(state: State<'_, Desktop>, app: AppHandle, changes: Options) -> Reply<()> {
@@ -270,7 +263,7 @@ async fn file_action(
                 let _writer = d.writer.lock().expect("save writer");
                 d.editing()?.clear()?;
             }
-            "sheet" => sheet(d)?,
+            "reload_items" => d.reload_items()?,
             "save" | "eqdkp" | "excel" => {
                 let (title, filter, ext) = match kind.as_str() {
                     "excel" => ("Export to Excel", "Excel Spreadsheet", "xlsx"),
@@ -703,17 +696,10 @@ fn main() {
                 .get_webview_window("main")
                 .context("Missing main window")?;
             window.set_always_on_top(session.config.enabled("always_on_top"))?;
-            let refresh = !session.config.options["min_dkp.sheet_url"].is_empty();
             let d = Desktop::new(session);
             app.manage(d.clone());
             if let Err(e) = tray(&handle) {
                 d.lock().log("WARN", format!("Tray unavailable: {e}"));
-            }
-            if refresh {
-                let d = d.clone();
-                thread::spawn(move || {
-                    let _ = d.report(sheet(&d));
-                });
             }
             thread::spawn(move || monitor(handle, d));
             Ok(())
@@ -826,6 +812,30 @@ mod tests {
         let d = Desktop::new(Session::open(dir.to_owned()).unwrap());
         monitor_step(&d, true).unwrap();
         (d, file)
+    }
+
+    #[test]
+    fn local_item_refresh_survives_settings_saves_and_invalid_replacements() {
+        let dir = tempfile::tempdir().unwrap();
+        let (d, _log) = desktop(dir.path());
+        let path = dir.path().join("item_data.json");
+        let bundled = d.lock().engine.settings.items.clone();
+        let save = d
+            .lock()
+            .configuration()
+            .prepare([("min_dkp.default".into(), "33".into())].into())
+            .unwrap();
+        fs::write(&path, r#"{"Copper Disc":{"min_dkp":13}}"#).unwrap();
+        d.reload_items().unwrap();
+        d.lock().commit(save).unwrap();
+        let items = d.lock().engine.settings.items.clone();
+        assert_eq!(items["copper disc"].min_dkp, Some(13));
+        fs::write(&path, "invalid json").unwrap();
+        assert!(d.reload_items().is_err());
+        assert!(Arc::ptr_eq(&items, &d.lock().engine.settings.items));
+        fs::remove_file(path).unwrap();
+        d.reload_items().unwrap();
+        assert!(Arc::ptr_eq(&bundled, &d.lock().engine.settings.items));
     }
 
     #[test]

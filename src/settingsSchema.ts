@@ -28,7 +28,6 @@ const control = z.discriminatedUnion("kind", [
     .extend({
       kind: z.literal("integer"),
       max: z.number().int().nonnegative().max(0xffffffff),
-      optional: z.boolean().default(false),
     })
     .strict(),
 ]);
@@ -63,9 +62,8 @@ function unsigned(value: string, max: number) {
 
 export function validateSetting(field: Setting, value: string) {
   if (field.kind === "integer") {
-    if (field.optional && value === "") return;
     if (!unsigned(value, field.max))
-      return `${field.label} must be a whole number from 0 to ${field.max}${field.optional ? " or blank" : ""}.`;
+      return `${field.label} must be a whole number from 0 to ${field.max}.`;
   }
   if (field.kind === "targets") {
     const targets = list(value);

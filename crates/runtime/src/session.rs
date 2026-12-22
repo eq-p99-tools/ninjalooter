@@ -17,8 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-// The desktop captures these under the session lock and runs filesystem
-// and network work on the captured state after releasing the lock.
+// Capture state under the session lock and run filesystem work after releasing it.
 pub struct LogRead {
     epoch: u64,
     tail: Tail,
@@ -50,7 +49,7 @@ pub struct Prepared {
 }
 impl Configuration {
     pub fn prepare(self, changes: Options) -> Result<Prepared> {
-        let next = self.base.prepare(&self.root, changes)?;
+        let next = self.base.prepare(changes)?;
         let first = if self.base.options["logdir"] != next.options["logdir"] && !self.paused {
             Some(
                 LogRead {
@@ -89,7 +88,7 @@ pub struct Session {
     pub import_epoch: u64,
     pub load_error: Option<String>,
     dirty: Option<Instant>,
-    notified: HashSet<String>,
+    expiry_notified: HashSet<String>,
     reminder: Option<(DateTime, u32)>,
     last_error: String,
 }
@@ -125,7 +124,7 @@ impl Session {
             import_epoch: 0,
             load_error: error,
             dirty: None,
-            notified: HashSet::new(),
+            expiry_notified: HashSet::new(),
             reminder: None,
             last_error: String::new(),
         };
@@ -261,7 +260,7 @@ impl Session {
         self.engine.raid = save.raid;
         self.view = save.view;
         self.load_error = None;
-        self.notified.clear();
+        self.expiry_notified.clear();
         self.reminder = None;
         self.dirty = None;
         self.import_epoch += 1;
@@ -291,13 +290,11 @@ impl Session {
             self.config.options == base.options && self.import_epoch == epoch,
             "Settings or raid changed. Please retry."
         );
-        // The current operator or a background sheet refresh can change while preparing.
+        // Preserve any character switch or local item reload during preparation.
         next.settings
             .operator
             .clone_from(&self.config.settings.operator);
-        if std::sync::Arc::ptr_eq(&base.settings.items, &next.settings.items) {
-            next.settings.items = self.config.settings.items.clone();
-        }
+        next.settings.items = self.config.settings.items.clone();
         let mut cfg = self.config.commit(&self.root, next)?;
         let switched = cfg.options["logdir"] != self.config.options["logdir"];
         if switched {
@@ -632,44 +629,14 @@ impl Session {
     pub fn check_alerts(&mut self, time: DateTime) {
         for a in &self.engine.raid.active {
             let secs = actions::remaining(a, &self.config, time);
-            let key = format!("{}:expiry", a.item.id);
             if secs > 30 {
-                self.notified.remove(&key);
-            } else if secs > 0 && self.notified.insert(key) {
+                self.expiry_notified.remove(&a.item.id);
+            } else if secs > 0 && self.expiry_notified.insert(a.item.id.clone()) {
                 self.alerts.push(Alert {
                     kind: "auction_expiring",
                     title: "Auction Ending Soon".into(),
                     message: format!("The auction for '{}' is ending soon!", a.item.name),
                 });
-            }
-            if matches!(a.kind, AuctionKind::Dkp { .. }) {
-                let highest = a.highest();
-                let Some(&(player, bid)) = highest.first() else {
-                    continue;
-                };
-                for (opt, label, group) in [
-                    (
-                        "second_main_reminder_dkp",
-                        "Second-Main Cap",
-                        "second-mains",
-                    ),
-                    ("alt_reminder_dkp", "Alt Bid Cap", "alts"),
-                ] {
-                    let limit = self.config.number(&format!("alerts.{opt}"));
-                    if limit > 0
-                        && bid > limit
-                        && self.notified.insert(format!("{}:{opt}", a.item.id))
-                    {
-                        self.alerts.push(Alert {
-                            kind: "",
-                            title: format!("{bid} DKP is above the {label}"),
-                            message: format!(
-                                "{player}'s bid for {} is above the cap for {group}. Please verify bidders are aware of this.",
-                                a.item.name
-                            ),
-                        });
-                    }
-                }
             }
         }
         if let Some((start, count)) = self.reminder {

@@ -101,14 +101,9 @@
         "blocks": [
           {
             "fields": [
-              { "key": "min_dkp.default", "label": "Default minimum DKP", "kind": "integer", "default": "1", "max": 4294967295 },
-              { "key": "min_dkp.sheet_url", "label": "Public Google sheet URL or ID", "kind": "text", "default": "", "description": "Saving changes to item rules reloads this sheet. If the sheet fails to load, your previous settings stay in place." },
-              { "key": "min_dkp.sheet_name_column", "label": "Item column", "kind": "text", "default": "Item" },
-              { "key": "min_dkp.sheet_value_column", "label": "Minimum column", "kind": "text", "default": "Minimum" },
-              { "key": "min_dkp.sheet_restrictions_column", "label": "Class restrictions column", "kind": "text", "default": "Restrictions" },
-              { "key": "min_dkp.sheet_droppable_column", "label": "Droppable column", "kind": "text", "default": "Droppable" }
+              { "key": "min_dkp.default", "label": "Default minimum DKP", "kind": "integer", "default": "1", "max": 4294967295 }
             ],
-            "note": "Leave the sheet blank to use the bundled data and local item_data.json."
+            "note": "Per-item minimums in item_data.json take priority. After editing the file, use Tools → Refresh item rules."
           }
         ]
       },
@@ -133,8 +128,6 @@
         "blocks": [
           {
             "fields": [
-              { "key": "alerts.second_main_reminder_dkp", "label": "Second main cap in DKP", "kind": "integer", "default": "", "max": 4294967295, "optional": true },
-              { "key": "alerts.alt_reminder_dkp", "label": "Alt cap in DKP", "kind": "integer", "default": "", "max": 4294967295, "optional": true },
               { "key": "alerts.max_raidtick_reminders", "label": "Maximum tick reminders", "kind": "integer", "default": "5", "max": 999999 }
             ]
           },

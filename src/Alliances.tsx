@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { Button } from "./components";
-import { Modal, useRaid, type Alliance } from "./raid";
+import { MessageBox, Modal, useRaid, type Alliance } from "./raid";
 import "./styles/alliances.css";
 
 function encode(rows: Alliance[]) {
@@ -276,24 +276,28 @@ export function Alliances({ close }: { close: () => void }) {
           </Button>
         </div>
       </fieldset>
-      {prompt && (
-        <Modal title={prompt} close={dismiss}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (prompt === "Reset alliances") {
-                dismiss();
-                void save(true);
-              } else submitName();
-            }}
-          >
-            {prompt === "Reset alliances" ? (
-              <p>
-                Replace your alliances with the ones shipped in this version?
-                <br />
-                This clears the custom alliance settings.
-              </p>
-            ) : (
+      {prompt === "Reset alliances" ? (
+        <MessageBox
+          title={prompt}
+          icon="warning"
+          close={dismiss}
+          accept={() => {
+            dismiss();
+            void save(true);
+          }}
+        >
+          <p>Replace your alliances with the ones shipped in this version?</p>
+          <p>This clears the custom alliance settings.</p>
+        </MessageBox>
+      ) : (
+        prompt && (
+          <Modal title={prompt} close={dismiss}>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitName();
+              }}
+            >
               <label className="line">
                 Alliance name:
                 <input
@@ -303,20 +307,20 @@ export function Alliances({ close }: { close: () => void }) {
                   onChange={(e) => typeName(e.target.value)}
                 />
               </label>
-            )}
-            {warning && (
-              <p role="alert" className="error-banner">
-                {warning}
-              </p>
-            )}
-            <div className="line end">
-              <Button type="submit">OK</Button>
-              <Button variant="secondary" onClick={dismiss}>
-                Cancel
-              </Button>
-            </div>
-          </form>
-        </Modal>
+              {warning && (
+                <p role="alert" className="error-banner">
+                  {warning}
+                </p>
+              )}
+              <div className="line end">
+                <Button type="submit">OK</Button>
+                <Button variant="secondary" onClick={dismiss}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          </Modal>
+        )
       )}
     </Modal>
   );

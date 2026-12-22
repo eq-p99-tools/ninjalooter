@@ -140,7 +140,7 @@ For a manual check, select a directory containing a copy of the fixture lines in
 | Workflow | What to verify before switching |
 | --- | --- |
 | Live log and replay | Start at EOF, select and switch characters, handle missing or rotated files, split lines and two-line rolls. Check time bounds, scan counts, progress and cancellation while live data arrives. |
-| Bidding | Detect multiple linked items and names containing numbers. Respect cooldowns, ignored items, NO DROP, configured channels, alliance limits and proxy bids. Verify local and sheet overrides, minimums, random and bank items, and offline startup. |
+| Bidding | Detect multiple linked items and names containing numbers. Respect cooldowns, ignored items, NO DROP, configured channels, alliance limits and proxy bids. Verify local overrides, minimums, random and bank items, and offline startup. Check that legacy Google Sheets settings are ignored and a failed local refresh preserves the active rules. |
 | Auction controls | Start, edit, adjust time, remind, complete, undo and handle ties or rots. Keep row selection stable as timers change. Compare copied auction, reminder and award text exactly, including custom templates. Check totals, history, item links and alerts. |
 | Attendance Logs | Match the three-second raid tick window. Retain player history for anonymous entries. Toggle, edit, copy and delete ticks. Apply or ignore Creditt, ignore Gratss, and preserve applied status across restart. |
 | Population Rolls | Pin a tick while newer snapshots arrive. Delete it and fall back to the latest snapshot. Check alliance edits, adjustments, half, zero, reset, ranges and copied text. |

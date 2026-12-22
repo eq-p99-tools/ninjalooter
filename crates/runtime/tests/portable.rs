@@ -561,11 +561,21 @@ fn failed_import_write_is_transactional() {
 fn timers_are_one_shot_until_extended_and_tick_reminders_are_bounded() {
     use jiff::SignedDuration;
     let dir = tempdir().unwrap();
+    // Legacy bid caps must not generate alerts when the auction reaches 25 DKP.
+    fs::write(
+        dir.path().join("ninjalooter.ini"),
+        "[alerts]\nalt_reminder_dkp = 10\nsecond_main_reminder_dkp = 20\n",
+    )
+    .unwrap();
     let mut s = Session::open(dir.path().into()).unwrap();
+    assert!(!s.config.options.contains_key("alerts.alt_reminder_dkp"));
+    assert!(!s
+        .config
+        .options
+        .contains_key("alerts.second_main_reminder_dkp"));
     s.configure(
         [
             ("alerts.max_raidtick_reminders".into(), "2".into()),
-            ("alerts.alt_reminder_dkp".into(), "20".into()),
             ("default_alliance".into(), "Kingdom".into()),
         ]
         .into(),
@@ -593,30 +603,28 @@ fn timers_are_one_shot_until_extended_and_tick_reminders_are_bounded() {
     let at = |n| start.checked_add(SignedDuration::from_secs(n)).unwrap();
     s.alerts.clear();
     s.check_alerts(at(120));
-    assert_eq!(s.alerts.len(), 1);
-    assert_eq!(s.alerts[0].title, "25 DKP is above the Alt Bid Cap");
-    assert!(s.alerts[0]
-        .message
-        .contains("Jim's bid for Blade of Carnage"));
+    assert!(s.alerts.is_empty());
     s.check_alerts(at(121));
     s.check_alerts(at(122));
-    assert_eq!(s.alerts.len(), 2);
-    assert_eq!(s.alerts[1].kind, "auction_expiring");
+    assert_eq!(s.alerts.len(), 1);
+    assert_eq!(s.alerts[0].kind, "auction_expiring");
     assert_eq!(
-        s.alerts[1].message,
+        s.alerts[0].message,
         "The auction for 'Blade of Carnage' is ending soon!"
     );
     s.act(Action::Time { id, minutes: 1 }).unwrap();
     s.check_alerts(at(123));
     s.check_alerts(at(181));
-    assert_eq!(s.alerts.len(), 3);
+    assert_eq!(s.alerts.len(), 2);
+    assert_eq!(s.alerts[1].kind, "auction_expiring");
+    s.alerts.clear();
     for n in [3600, 3601, 4200, 4800] {
         s.check_alerts(at(n));
     }
-    assert_eq!(s.alerts[3].title, "RaidTick Reminder #1");
-    assert!(s.alerts[3].message.contains("1 reminder left"));
-    assert_eq!(s.alerts[4].title, "RaidTick Reminder #2");
-    assert!(!s.alerts[4].message.contains("Next reminder"));
+    assert_eq!(s.alerts[0].title, "RaidTick Reminder #1");
+    assert!(s.alerts[0].message.contains("1 reminder left"));
+    assert_eq!(s.alerts[1].title, "RaidTick Reminder #2");
+    assert!(!s.alerts[1].message.contains("Next reminder"));
     assert_eq!(
         s.alerts
             .iter()
@@ -1103,34 +1111,31 @@ fn stale_background_reads_and_writes_cannot_revert_current_state() {
 }
 
 #[test]
-fn invalid_sheet_changes_are_transactional() {
+fn legacy_sheet_settings_are_ignored_and_local_item_rules_still_apply() {
     let tmp = tempdir().unwrap();
-    let path = tmp.path().join("ninjalooter.ini");
-    fs::write(&path, "[min_dkp]\ndefault = 21\n").unwrap();
-    let mut s = Session::open(tmp.path().into()).unwrap();
-    let prior = s.config.settings.items.clone();
-    let result = s.configure(
-        [
-            ("min_dkp.sheet_url".into(), "invalid id".into()),
-            ("min_dkp.default".into(), "33".into()),
-        ]
-        .into(),
-    );
-    assert!(result.is_err());
-    assert!(std::sync::Arc::ptr_eq(&prior, &s.engine.settings.items));
-    assert_eq!(s.config.settings.minimum_dkp, 21);
-    assert_eq!(
-        fs::read_to_string(path).unwrap(),
-        "[min_dkp]\ndefault = 21\n"
-    );
-    assert_eq!(
-        Session::open(tmp.path().into())
-            .unwrap()
-            .config
-            .settings
-            .minimum_dkp,
-        21
-    );
+    let root = tmp.path();
+    let ini = root.join("ninjalooter.ini");
+    fs::write(
+        &ini,
+        "[min_dkp]\ndefault = 21\nsheet_url = invalid id\nsheet_name_column = Name\n",
+    )
+    .unwrap();
+    let path = root.join("item_data.json");
+    fs::write(&path, r#"{"Copper Disc":{"min_dkp":13}}"#).unwrap();
+    let mut s = Session::open(root.into()).unwrap();
+    assert!(!s
+        .config
+        .options
+        .keys()
+        .any(|key| key.starts_with("min_dkp.sheet_")));
+    s.configure([("min_dkp.default".into(), "33".into())].into())
+        .unwrap();
+    assert_eq!(s.engine.settings.minimum_dkp, 33);
+    assert_eq!(s.engine.settings.items["copper disc"].min_dkp, Some(13));
+    assert!(fs::read_to_string(ini)
+        .unwrap()
+        .contains("sheet_url = invalid id"));
+    assert_eq!(Config::open(root).unwrap().settings.minimum_dkp, 33);
 }
 
 #[test]

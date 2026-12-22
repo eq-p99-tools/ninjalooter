@@ -189,6 +189,11 @@ it("opens a separate record and directs every action at the selected tick", asyn
   fireEvent.click(input("Show RaidTicks Only"));
   expect(config).toHaveBeenCalledWith({ raidtick_filter: "true" });
   click("Delete Tick");
+  expect(document.activeElement).toBe(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Delete Tick",
+    }),
+  );
   click("Cancel");
   expect(action).toHaveBeenCalledTimes(2);
   click("Delete Tick");
@@ -246,6 +251,7 @@ it("groups players by alliance, sorts, collapses and dispatches record edits", a
 it("defaults Creditt to the last tick strictly before the message and previews both changes", () => {
   const { action } = mount(<Attendance />);
   click("Apply Creditt");
+  expect(document.activeElement).toBe(button("OK"));
   expect(input("Target tick:").value).toBe("a");
   expect(input("Replace existing player:").value).toBe("Bob");
   expect(screen.getByText(/no net change/)).toBeTruthy();
@@ -339,6 +345,11 @@ it("orders Sky islands, trims filters, and confirms clearing all timers", () => 
   expect(screen.queryByText("Eye")).toBeNull();
   expect(screen.getByText("Rat")).toBeTruthy();
   click("Clear Kill Timers");
+  expect(document.activeElement).toBe(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Clear Kill Timers",
+    }),
+  );
   click("Cancel");
   expect(action).not.toHaveBeenCalled();
   click("Clear Kill Timers");

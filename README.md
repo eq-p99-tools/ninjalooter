@@ -29,8 +29,12 @@ when both apps use the same folder.
 
 The menu bar follows the Qt version. Use **Bidding → Alliance** to change or
 edit alliances. Use **Options → Theme** to switch immediately. In the footer, **Settings… → Options** lets you preview
-themes. The other advanced pages cover auction timing, item rules, messages
-and alert sounds. **Tools…** includes saving a copy and refreshing item rules.
+themes. The other advanced pages cover auction timing, default minimum DKP,
+messages and alert sounds.
+
+Use `item_data.json` beside `ninjalooter.ini` for per-item minimums, class
+restrictions and NO DROP flags. **Tools… → Refresh item rules** reloads the
+file without restarting. NinjaLooter 2 ignores legacy Google Sheets settings.
 
 **File → Configure Log Directory** starts watching the new folder immediately.
 NinjaLooter uses your operating system’s file picker for log folders, raid

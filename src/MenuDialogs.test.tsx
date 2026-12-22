@@ -211,6 +211,9 @@ it("compares the shipped lists, handles remove, and only saves a confirmed reset
     screen.getByRole("button", { name: "Remove" }).hasAttribute("disabled"),
   ).toBe(true);
   button("Reset to defaults");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "OK" }),
+  );
   fireEvent.click(
     within(screen.getByRole("dialog", { name: "Reset alliances" })).getByText(
       "Cancel",
@@ -286,7 +289,7 @@ it("themes exit and save errors without discarding the settings underneath", asy
   const confirm = screen.getByRole("dialog", { name: "Confirm Exit" });
   expect(confirm.classList.contains("raid-dialog")).toBe(true);
   expect(document.documentElement.dataset.theme).toBe("kelethin");
-  expect(document.activeElement).toBe(within(confirm).getByText("Cancel"));
+  expect(document.activeElement).toBe(within(confirm).getByText("OK"));
   dialogClick("Cancel", "Confirm Exit");
   expect((screen.getByLabelText("Reminder") as HTMLInputElement).value).toBe(
     "Unsaved {item}",
@@ -301,6 +304,7 @@ it("themes exit and save errors without discarding the settings underneath", asy
   prompt("Disk full");
   const failure = screen.getByRole("dialog", { name: "Could not save raid" });
   expect(within(failure).getByText("Disk full")).toBeTruthy();
+  expect(document.activeElement).toBe(within(failure).getByText("OK"));
   dialogClick("OK", "Could not save raid");
   expect((screen.getByLabelText("Reminder") as HTMLInputElement).value).toBe(
     "Unsaved {item}",
@@ -310,6 +314,26 @@ it("themes exit and save errors without discarding the settings underneath", asy
     ["answer_exit", { confirmed: false }],
     ["answer_exit", { confirmed: true }],
   ]);
+});
+
+it("defaults File → Clear Data to OK on each open and lets Escape cancel", async () => {
+  const { calls } = await mount();
+  const clear = () => {
+    menu("File");
+    menu("Clear Data");
+    const dialog = screen.getByRole("dialog", { name: "Confirm Clear" });
+    expect(document.activeElement).toBe(within(dialog).getByText("OK"));
+    return dialog;
+  };
+  const actions = () => calls.filter(([cmd]) => cmd === "file_action");
+  fireEvent(clear(), new Event("cancel", { cancelable: true }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(actions()).toHaveLength(0);
+  clear();
+  // jsdom does not synthesize the browser click from an Enter keydown.
+  fireEvent.click(document.activeElement!);
+  expect(actions()).toEqual([["file_action", { kind: "clear" }]]);
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("cycles the ambiguous File mnemonic, respects dialogs and dispatches Qt shortcuts", async () => {
@@ -367,9 +391,15 @@ it("cycles the tabs, checks for updates, follows trusted source links, and dispa
     expect(calls).toContainEqual(["open_release_link", { url: provenanceURL }]),
   );
   button("Install v2.1.0");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Install" }),
+  );
   expect(calls.some(([cmd]) => cmd === "install")).toBe(false);
   button("Install");
   await screen.findByText("Restart required");
+  expect(document.activeElement).toBe(
+    screen.getByRole("button", { name: "Quit" }),
+  );
   expect(calls).toContainEqual(["install", { tag: "v2.1.0" }]);
 });
 
@@ -450,7 +480,7 @@ it("dispatches native exports and Tools actions with explicit clear confirmation
       { kind: "excel" },
       { kind: "eqdkp" },
       { kind: "save" },
-      { kind: "sheet" },
+      { kind: "reload_items" },
       { kind: "clear" },
     ]),
   );
@@ -482,6 +512,7 @@ it.each([
     menu("Export to EQDKPlus");
     const dialog = await screen.findByRole("dialog", { name: title });
     expect(dialog.textContent).toContain(expected);
+    expect(document.activeElement).toBe(within(dialog).getByText("OK"));
     button("OK");
     expect(screen.queryByRole("dialog")).toBeNull();
   },
@@ -533,14 +564,14 @@ it("returns to invalid settings across pages and saves only corrected edits", as
   fill("Bid time in seconds", "1000000");
   fill("Roll targets", "111,0");
   dialogClick("Alert details");
-  fill("Alt cap in DKP", "-1");
+  fill("Maximum tick reminders", "-1");
   dialogClick("Messages");
   fill("Reminder", "Still open for {item}");
 
   for (const [label, correction] of [
     ["Bid time in seconds", "999999"],
     ["Roll targets", "111, 222,"],
-    ["Alt cap in DKP", ""],
+    ["Maximum tick reminders", "2"],
   ]) {
     dialogClick("Save");
     const field = screen.getByLabelText(label);
@@ -561,7 +592,7 @@ it("returns to invalid settings across pages and saves only corrected edits", as
         changes: {
           min_bid_time: "999999",
           numbers: "111, 222,",
-          "alerts.alt_reminder_dkp": "",
+          "alerts.max_raidtick_reminders": "2",
           bid_message_reminder: "Still open for {item}",
         },
       },
@@ -639,14 +670,7 @@ it("edits every checkbox, list and field in Settings and retries a rejected save
     ["Roll targets", "numbers", "1111,2222"],
   ]);
   dialogClick("Item rules");
-  fields([
-    ["Default minimum DKP", "min_dkp.default", "20"],
-    ["Public Google sheet URL or ID", "min_dkp.sheet_url", "synthetic-sheet"],
-    ["Item column", "min_dkp.sheet_name_column", "Name"],
-    ["Minimum column", "min_dkp.sheet_value_column", "Cost"],
-    ["Class restrictions column", "min_dkp.sheet_restrictions_column", "Class"],
-    ["Droppable column", "min_dkp.sheet_droppable_column", "Drop"],
-  ]);
+  fields([["Default minimum DKP", "min_dkp.default", "20"]]);
   dialogClick("Messages");
   fields([
     ["New auction", "bid_message_new", "Bid {item}"],
@@ -656,11 +680,7 @@ it("edits every checkbox, list and field in Settings and retries a rejected save
     ["Roll award", "grats_message_roll", "Award {roll}"],
   ]);
   dialogClick("Alert details");
-  fields([
-    ["Second main cap in DKP", "alerts.second_main_reminder_dkp", "600"],
-    ["Alt cap in DKP", "alerts.alt_reminder_dkp", "400"],
-    ["Maximum tick reminders", "alerts.max_raidtick_reminders", "3"],
-  ]);
+  fields([["Maximum tick reminders", "alerts.max_raidtick_reminders", "3"]]);
   for (const [label, key] of [
     ["New drop", "alerts.new_drop"],
     ["Auction expiring", "alerts.auction_expiring"],
@@ -761,7 +781,7 @@ it("handles canceled native pickers and unsuccessful actions without losing the 
   menu("File");
   menu("Load State");
   await dismiss(/file_action failed/);
-  fail.add("sheet");
+  fail.add("reload_items");
   button("Tools…");
   button("Refresh item rules");
   await dismiss(/file_action failed/);
@@ -940,8 +960,8 @@ it("locks the complete settings form during delayed validation and restores edit
   );
   button("Settings…");
   button("Item rules");
-  const label = "Public Google sheet URL or ID";
-  fill(label, "new-sheet");
+  const label = "Default minimum DKP";
+  fill(label, "37");
   button("Save");
   const field = screen.getByLabelText(label) as HTMLInputElement;
   expect(field.matches(":disabled")).toBe(true);
@@ -953,10 +973,10 @@ it("locks the complete settings form during delayed validation and restores edit
   ).toBe(true);
   fireEvent.submit(field.form!);
   expect(calls.filter(([cmd]) => cmd === "configure")).toHaveLength(1);
-  reject(new Error("Invalid sheet"));
-  await dismiss(/Invalid sheet/);
+  reject(new Error("Settings changed on disk"));
+  await dismiss(/Settings changed on disk/);
   expect(field.matches(":disabled")).toBe(false);
-  expect(field.value).toBe("new-sheet");
+  expect(field.value).toBe("37");
   button("Cancel");
 });
 
@@ -977,6 +997,7 @@ it.each([
     button("Check for updates");
     const feedback = await screen.findByRole("dialog", { name: title });
     expect(feedback.textContent).toContain("Version 2.0.0");
+    expect(document.activeElement).toBe(within(feedback).getByText("OK"));
     expect(calls.filter(([cmd]) => cmd === "history")).toHaveLength(2);
     dialogClick("OK", title);
     expect(screen.queryByRole("dialog")).toBeNull();

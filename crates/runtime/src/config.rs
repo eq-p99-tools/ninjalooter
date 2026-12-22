@@ -150,13 +150,7 @@ impl Config {
             options.insert("primary_bid_channel".into(), "auc".into());
         }
         let mut cfg = Self::build(raw, options)?;
-        let path = root.join("item_data.json");
-        if path.try_exists()? {
-            let custom: HashMap<String, Item> =
-                serde_json::from_slice(&fs::read(path)?).context("Invalid item_data.json")?;
-            Arc::make_mut(&mut cfg.settings.items)
-                .extend(custom.into_iter().map(|(n, i)| (n.to_ascii_lowercase(), i)));
-        }
+        cfg.settings.items = load_item_rules(root)?;
         Ok(cfg)
     }
 
@@ -216,20 +210,10 @@ impl Config {
     }
 
     pub fn change(&self, root: &Path, changes: Options) -> Result<Self> {
-        self.commit(root, self.prepare(root, changes)?)
+        self.commit(root, self.prepare(changes)?)
     }
 
-    pub fn load_rules(&mut self, root: &Path) -> Result<()> {
-        let mut items = Self::open(root)?.settings.items;
-        if !self.options["min_dkp.sheet_url"].is_empty() {
-            Arc::make_mut(&mut items).extend(sheet(self)?);
-        }
-        self.settings.items = items;
-        Ok(())
-    }
-
-    pub(crate) fn prepare(&self, root: &Path, mut changes: Options) -> Result<Self> {
-        let refresh = changes.keys().any(|k| k.starts_with("min_dkp."));
+    pub(crate) fn prepare(&self, mut changes: Options) -> Result<Self> {
         for (k, v) in &changes {
             ensure!(
                 self.options.contains_key(k) && !v.contains(['\n', '\r', '\0']),
@@ -247,10 +231,6 @@ impl Config {
         let mut cfg = Self::build(self.raw.clone(), opts)?;
         cfg.settings.items = self.settings.items.clone();
         cfg.settings.operator.clone_from(&self.settings.operator);
-        if refresh {
-            cfg.load_rules(root)
-                .context("Settings unchanged. Could not load item rules")?;
-        }
         Ok(cfg)
     }
 
@@ -353,101 +333,21 @@ impl Config {
     }
 }
 
-pub fn sheet(cfg: &Config) -> Result<HashMap<String, Item>> {
-    let opt = &cfg.options;
-    let id = opt["min_dkp.sheet_url"].trim();
-    let id = id.split_once("/spreadsheets/d/").map_or(id, |(_, s)| {
-        s.split(['/', '?', '#']).next().unwrap_or_default()
-    });
-    ensure!(
-        !id.is_empty()
-            && id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
-        "Invalid Google sheet ID"
-    );
-    let data = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()?
-        .get(format!(
-            "https://docs.google.com/spreadsheets/d/{id}/export?format=csv"
-        ))
-        .send()?
-        .error_for_status()?;
-    parse_sheet(opt, data)
-}
-
-fn parse_sheet(opt: &Options, data: impl std::io::Read) -> Result<HashMap<String, Item>> {
-    let mut csv = csv::Reader::from_reader(data);
-    let headers = csv.headers()?.clone();
-    let index = |name: &str| {
-        headers
-            .iter()
-            .position(|h| h == opt[&format!("min_dkp.sheet_{name}_column")])
-    };
-    let name = index("name").context("Missing item column")?;
-    let val = index("value").context("Missing minimum column")?;
-    let mut out = HashMap::new();
-    for row in csv.records() {
-        let row = row?;
-        if row[name].trim().is_empty() {
-            continue;
-        }
-        let min = match row[val].trim().to_lowercase().as_str() {
-            "" => 1,
-            "random" => -1,
-            "bank" => -2,
-            s => s.parse().unwrap_or(-3),
-        };
-        out.insert(
-            row[name].trim().to_lowercase(),
-            Item {
-                min_dkp: Some(min),
-                nodrop: index("droppable")
-                    .and_then(|i| row.get(i))
-                    .filter(|s| !s.is_empty())
-                    .map(|s| !yes(s)),
-                classes: index("restrictions")
-                    .and_then(|i| row.get(i))
-                    .map(list)
-                    .unwrap_or_default(),
-            },
-        );
+pub fn load_item_rules(root: &Path) -> Result<Arc<HashMap<String, Item>>> {
+    let mut items = raid_core::item_rules();
+    let path = root.join("item_data.json");
+    if path.try_exists()? {
+        let custom: HashMap<String, Item> =
+            serde_json::from_slice(&fs::read(path)?).context("Invalid item_data.json")?;
+        Arc::make_mut(&mut items)
+            .extend(custom.into_iter().map(|(n, i)| (n.to_ascii_lowercase(), i)));
     }
-    Ok(out)
+    Ok(items)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn custom_sheet_columns_match_qt_prices_restrictions_and_droppable_flags() {
-        let mut options = schema::defaults();
-        for (field, column) in [
-            ("name", "Name"),
-            ("value", "Price"),
-            ("restrictions", "Classes"),
-            ("droppable", "Tradeable"),
-        ] {
-            options.insert(format!("min_dkp.sheet_{field}_column"), column.into());
-        }
-        let csv = b"Name,Price,Classes,Tradeable\nBlade,25,\"WAR, CLR\",no\nDisc,RANDOM,,YES\nPearl,Bank,,\nPine,??,,\nMap,,,\n";
-        let prices = parse_sheet(&options, &csv[..]).unwrap();
-        for (item, value) in [
-            ("blade", 25),
-            ("disc", -1),
-            ("pearl", -2),
-            ("pine", -3),
-            ("map", 1),
-        ] {
-            assert_eq!(prices[item].min_dkp, Some(value));
-        }
-        assert_eq!(prices["blade"].classes, ["WAR", "CLR"]);
-        assert_eq!(prices["blade"].nodrop, Some(true));
-        assert_eq!(prices["disc"].nodrop, Some(false));
-        assert_eq!(prices["pearl"].nodrop, None);
-    }
 
     #[test]
     fn legacy_settings_survive_roundtrip_and_detect_an_external_edit() {
@@ -482,14 +382,5 @@ mod tests {
         let result = cfg.change(root, [("always_on_top".into(), "true".into())].into());
         assert!(result.is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), edit);
-    }
-
-    #[test]
-    fn a_sheet_missing_a_required_column_is_not_a_valid_replacement() {
-        let opts = schema::defaults();
-        let good = parse_sheet(&opts, &b"Item,Minimum\nBlade of Carnage,25\n"[..]).unwrap();
-        assert_eq!(good["blade of carnage"].min_dkp, Some(25));
-        let err = parse_sheet(&opts, &b"Item,Price\nBlade of Carnage,50\n"[..]).unwrap_err();
-        assert!(err.to_string().contains("Missing minimum column"));
     }
 }

@@ -329,12 +329,6 @@ input[type="checkbox"] {
 .raid-dialog::backdrop {
   background: #0006;
 }
-.raid-dialog:has(> .prompt-message) {
-  width: min(360px, 88vw);
-}
-.prompt-message + .line .btn {
-  min-width: 75px;
-}
 .raid-dialog h2 {
   font-size: 1rem;
   margin: 0;
@@ -345,6 +339,96 @@ input[type="checkbox"] {
 }
 .raid-dialog > .raid-grid {
   height: 36vh;
+}
+
+/* Windows-style message boxes share the current theme's surfaces and controls. */
+.raid-dialog.message-box {
+  box-sizing: border-box;
+  padding: 0;
+  width: min(390px, 92vw);
+  font: 13px/1.45 "Segoe UI", var(--font-sans);
+  border-color: var(--btn-border);
+  box-shadow: 0 8px 24px #0003, 0 2px 6px #0002;
+}
+.message-box[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.message-box::backdrop {
+  background: #0003;
+}
+.message-box > .dialog-title {
+  flex-wrap: nowrap;
+  padding-left: 12px;
+  margin: 0;
+  background: var(--bg-app);
+}
+.message-box h2 {
+  font: inherit;
+}
+.message-box .dialog-title .btn {
+  width: 44px;
+  height: 32px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font: 18px/1 "Segoe UI", sans-serif;
+}
+.message-box .dialog-title .btn:not(:disabled):hover {
+  color: white;
+  background: #c42b1c;
+  filter: none;
+}
+.message-body {
+  display: grid;
+  overflow: auto;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: center;
+  gap: 14px;
+  padding: 20px;
+}
+.message-icon {
+  align-self: start;
+  color: color-mix(in srgb, var(--accent-border) 45%, #0067c0);
+}
+.message-icon.error {
+  color: color-mix(in srgb, var(--error) 55%, #c42b1c);
+}
+.message-text {
+  white-space: pre-line;
+}
+.message-text p {
+  margin: 0;
+}
+.message-text p + p {
+  margin-top: 8px;
+}
+.message-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 11px 14px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+}
+.message-box .message-actions .btn {
+  min-width: 80px;
+  min-height: 27px;
+  padding: 3px 12px;
+  color: var(--btn-text);
+  font: inherit;
+  background: linear-gradient(var(--btn-face-top), var(--btn-face));
+  border: 1px solid var(--btn-border);
+}
+.message-box .message-actions .btn:focus {
+  outline: 2px solid var(--accent-border);
+  outline-offset: -2px;
+}
+.message-box .message-actions .btn:not(:disabled):active {
+  background: var(--btn-face-active);
 }
 .fields {
   display: grid;

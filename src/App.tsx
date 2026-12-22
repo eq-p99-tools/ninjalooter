@@ -23,6 +23,7 @@ import { Alliances } from "./Alliances";
 import { Settings } from "./Settings";
 import { Replay } from "./Replay";
 import {
+  MessageBox,
   Modal,
   RaidContext,
   countLabel,
@@ -32,6 +33,11 @@ import {
   yes,
 } from "./raid";
 
+type Feedback = {
+  title: string;
+  message: string;
+  icon?: "info" | "error" | "warning";
+};
 type News = {
   notes: { tag: string; body: string }[];
   update: { tag: string } | null;
@@ -58,19 +64,13 @@ export function App() {
   } = useController();
   const [dialog, open] = useState<Dialog>();
   const [previewTheme, preview] = useState<string>();
-  const [exportResult, reportExport] = useState<{
-    title: string;
-    message: string;
-  }>();
+  const [exportResult, reportExport] = useState<Feedback>();
   const [monitor, warning] = useState("");
   const [news, publish] = useState<News>();
   const [offline, status] = useState("");
   const [checking, check] = useState(false);
   const checkId = useRef(0);
-  const [updateFeedback, reportUpdate] = useState<{
-    title: string;
-    message: string;
-  }>();
+  const [updateFeedback, reportUpdate] = useState<Feedback>();
   const [installing, busy] = useState(false);
   const [result, done] = useState("");
   const updates = useCallback(
@@ -96,6 +96,7 @@ export function App() {
           else
             reportUpdate({
               title: "Update Check",
+              icon: "warning",
               message: "Could not retrieve release information.",
             });
         }
@@ -105,6 +106,7 @@ export function App() {
         if (explicit)
           reportUpdate({
             title: "Update Error",
+            icon: "error",
             message: "Failed to check for updates. " + String(e),
           });
       } finally {
@@ -147,6 +149,7 @@ export function App() {
         if (exporting)
           reportExport({
             title: "Failed to Export",
+            icon: "error",
             message:
               "Check that the file is not already open in Excel.\n" + String(e),
           });
@@ -401,27 +404,23 @@ export function App() {
             </button>
           )}
           {updateFeedback && !dialog && !exportResult && (
-            <Modal
+            <MessageBox
               title={updateFeedback.title}
+              icon={updateFeedback.icon}
               close={() => reportUpdate(undefined)}
             >
               <p>Version {version}</p>
               <p>{updateFeedback.message}</p>
-              <div className="line end">
-                <Button onClick={() => reportUpdate(undefined)}>OK</Button>
-              </div>
-            </Modal>
+            </MessageBox>
           )}
           {exportResult && !dialog && (
-            <Modal
+            <MessageBox
               title={exportResult.title}
+              icon={exportResult.icon}
               close={() => reportExport(undefined)}
             >
-              <p style={{ whiteSpace: "pre-line" }}>{exportResult.message}</p>
-              <div className="line end">
-                <Button onClick={() => reportExport(undefined)}>OK</Button>
-              </div>
-            </Modal>
+              {exportResult.message}
+            </MessageBox>
           )}
           {dialog === "Alliances" ? (
             <Alliances close={close} />
@@ -441,7 +440,7 @@ export function App() {
                   variant="secondary"
                   onClick={() => {
                     close();
-                    void file("sheet");
+                    void file("reload_items");
                   }}
                 >
                   Refresh item rules
@@ -467,7 +466,15 @@ export function App() {
               </div>
             </Modal>
           ) : dialog === "Clear" ? (
-            <Modal title="Confirm Clear" close={close}>
+            <MessageBox
+              title="Confirm Clear"
+              icon="warning"
+              close={close}
+              accept={() => {
+                close();
+                void file("clear");
+              }}
+            >
               <p>Are you sure you want to clear all data?</p>
               <p>
                 Cached players and kill timers will be kept.{" "}
@@ -475,38 +482,30 @@ export function App() {
                   ? "A backup will be saved first."
                   : "Automatic backup is disabled."}
               </p>
-              <div className="line end">
-                <Button
-                  variant="danger"
-                  onClick={() => {
-                    close();
-                    void file("clear");
-                  }}
-                >
-                  OK
-                </Button>
-                <Button variant="secondary" onClick={close}>
-                  Cancel
-                </Button>
-              </div>
-            </Modal>
+            </MessageBox>
           ) : dialog === "Replay" ? (
             <Replay close={close} />
           ) : dialog === "Install" ? (
-            <Modal title="Install update" close={close} busy={installing}>
-              <p>
-                Download and verify NinjaLooter {update?.tag}? The raid will be
-                saved before installation.
-              </p>
-              <Button busy={installing} onClick={install}>
-                {installing ? "Verifying…" : "Install"}
-              </Button>
-            </Modal>
+            <MessageBox
+              title="Install update"
+              close={close}
+              action={installing ? "Verifying…" : "Install"}
+              accept={install}
+              busy={installing}
+            >
+              Download and verify NinjaLooter {update?.tag}? The raid will be
+              saved before installation.
+            </MessageBox>
           ) : dialog === "Installed" ? (
-            <Modal title="Update ready" close={close}>
-              <p>{result}</p>
-              <Button onClick={() => file("quit")}>Quit</Button>
-            </Modal>
+            <MessageBox
+              title="Update ready"
+              icon="info"
+              close={close}
+              action="Quit"
+              accept={() => file("quit")}
+            >
+              {result}
+            </MessageBox>
           ) : (
             dialog && (
               <Settings key={dialog} close={close} previewTheme={preview} />
@@ -540,24 +539,14 @@ function ExitDialog() {
   const close = () => (confirm ? answer(false) : setPrompt(undefined));
   const title = confirm ? "Confirm Exit" : "Could not save raid";
   return (
-    <Modal key={title} title={title} close={close}>
-      <p className="prompt-message">
-        {prompt ?? "Do you really want to close this application?"}
-      </p>
-      <div className="line end">
-        <Button
-          data-initial-focus={confirm ? undefined : true}
-          onClick={confirm ? () => answer(true) : close}
-        >
-          OK
-        </Button>
-        {confirm && (
-          <Button data-initial-focus variant="secondary" onClick={close}>
-            Cancel
-          </Button>
-        )}
-      </div>
-    </Modal>
+    <MessageBox
+      title={title}
+      icon={confirm ? "question" : "error"}
+      close={close}
+      accept={confirm ? () => answer(true) : undefined}
+    >
+      {prompt ?? "Do you really want to close this application?"}
+    </MessageBox>
   );
 }
 
