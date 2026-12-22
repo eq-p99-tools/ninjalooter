@@ -9,4 +9,4 @@ permissions:
 
 jobs:
   notes:
-    uses: eq-p99-tools/release-workflows/.github/workflows/notes.yml@c1ccc7fe16de32721fb0c68ede5bc0c07f39c2e0
+    uses: eq-p99-tools/release-workflows/.github/workflows/notes.yml@5325cc7e913087a39bc8f941cb3a97db2158c82f
