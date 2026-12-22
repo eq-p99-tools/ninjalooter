@@ -1,0 +1,12 @@
+name: Release notes
+
+on:
+  pull_request:
+    branches: [rust, main]
+
+permissions:
+  contents: read
+
+jobs:
+  notes:
+    uses: eq-p99-tools/release-workflows/.github/workflows/notes.yml@v1

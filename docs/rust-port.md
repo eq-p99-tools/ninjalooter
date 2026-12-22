@@ -171,7 +171,11 @@ Release titles use the full version without the leading `v` or app name. For exa
 
 macOS jobs are off by default. Set the GitHub Actions repository variable `ENABLE_MACOS` to `true` before starting a run to add macOS to CI and tagged releases. A normal draft contains the Windows ZIP, Linux AppImage and `SHA256SUMS`. When macOS is enabled, the draft also requires the signed and notarized DMG. A failed or skipped Mac build or signing job then blocks the draft.
 
-Keep one cumulative changelog per release in `docs/releases/X.Y.Z.md`. Compare against the last stable release. Skip fixes that only restore behavior from the Python app or correct a regression introduced in an earlier candidate. For each RC, add user-facing changes and correct obsolete details in that same file. Keep both headings and the full set of notes so any candidate can stand alone. The shared draft job reads this file from the validated commit and appends that candidate's source and build links before creating the draft. Changes to draft text on GitHub should be copied back to this file before the next tag.
+CI and the pull request notes preview follow the shared `v1` tag. The release workflow uses a full commit SHA for the build, signing and draft notes.
+
+Add [release note fragments](../releasenotes/README.md) with player-facing changes. The [read-only pull request check](../.github/workflows/release-notes.yml) validates them. The shared workflow uses Reno to build each candidate’s notes from changes since the previous candidate in the same series, falling back to the previous stable release. Stable releases collect all changes since the previous stable release, including the one-time `releasenotes/notes/rollup/` entries for earlier candidates. Keep fragments in Git and make corrections in the repository before tagging.
+
+The shared draft job appends [setup instructions](../.github/RELEASE_FOOTER.md) and links to the source, build and full changelog. Check the generated draft before publishing.
 
 [The release caller](../.github/workflows/release.yml) uses the same pinned Tauri build, signing and draft workflow as P99 Login Proxy. Rust tags use `vX.Y.Z` or `vX.Y.Z-rc.N` with major version 2 or higher. The workspace version must match the tag without the leading v. The remote source branch is rust while the default branch is master or rust, then main after that transition. Coordinate tags, branch changes and publication with Adam.
 
