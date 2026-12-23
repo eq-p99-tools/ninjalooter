@@ -15,12 +15,18 @@ concurrency:
 
 jobs:
   release:
-    uses: eq-p99-tools/release-workflows/.github/workflows/tauri-release.yml@80630d9fb29ef6dbd5e07671381d6750ca4bf915
+    uses: eq-p99-tools/release-workflows/.github/workflows/tauri-release.yml@10dfcc75448024f2adcfedbf1ed9370dcf6c4918
     permissions:
       contents: write
       actions: read
       id-token: write
       attestations: write
     with:
-      app: ninjalooter
+      binary: ninjalooter
+      bundle-name: NinjaLooter
+      bundle-id: org.eq-p99-tools.ninjalooter
+      # The default branch still holds the Python app. Remove this once main takes over.
+      branch: rust
+      package-manager: pnpm
+      linux-audio-xdo: true
       include-macos: ${{ vars.ENABLE_MACOS == 'true' }}
