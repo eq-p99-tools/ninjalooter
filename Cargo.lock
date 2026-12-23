@@ -2417,7 +2417,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "ninjalooter"
-version = "2.0.0-rc.10"
+version = "2.0.0-rc.11"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "ninjalooter-runtime"
-version = "2.0.0-rc.10"
+version = "2.0.0-rc.11"
 dependencies = [
  "anyhow",
  "jiff",
@@ -3176,7 +3176,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "raid-core"
-version = "2.0.0-rc.10"
+version = "2.0.0-rc.11"
 dependencies = [
  "aho-corasick",
  "indexmap 2.15.0",

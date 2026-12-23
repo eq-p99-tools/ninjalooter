@@ -1,0 +1,2 @@
+features:
+  - "EQDKPlus and Excel exports now suggest the first raid tick’s date and name, for example `2026-12-24_Vulak.xlsx`. Change **Export filename** in **Settings → Raid data** or clear it to restore timestamped names."

@@ -662,6 +662,7 @@ it("edits every checkbox, list and field in Settings and retries a rejected save
   fields([
     ["Keep kill timers for days (0 keeps all)", "kill_timer_ttl_days", "7"],
     ["Class order", "overview_class_order", "Warrior,Cleric"],
+    ["Export filename", "export_filename", "Raid_{tick1name}_yyyy-mm-dd"],
   ]);
   dialogClick("Auction timing");
   fields([

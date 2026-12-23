@@ -245,17 +245,24 @@ impl Session {
     fn replace(&mut self, save: Save, backup: bool) -> Result<()> {
         if self.load_error.is_some() {
             let path = self.root.join(crate::storage::NATIVE);
+            let bytes = save.encode()?;
             if path.try_exists()? {
+                ensure!(path.is_file(), "Cannot back up a non-file raid save");
                 std::fs::copy(
-                    path,
+                    &path,
                     self.root
                         .join(format!("unreadable-{}.json", uuid::Uuid::new_v4())),
                 )?;
             }
-        } else if backup {
-            self.saved().backup(&self.root)?;
+            // The unreadable original is already backed up. Avoid reading it
+            // back into memory, especially when it exceeded the size limit.
+            crate::storage::atomic(&path, &bytes)?;
+        } else {
+            if backup {
+                self.saved().backup(&self.root)?;
+            }
+            save.write(&self.root)?;
         }
-        save.write(&self.root)?;
         self.engine.reset_stream();
         self.engine.raid = save.raid;
         self.view = save.view;
@@ -538,12 +545,24 @@ impl Session {
             self.engine.settings.operator = name;
             self.revision += 1;
         }
-        if !batch.lines.is_empty() {
-            self.process(&batch.lines, now())?;
+        if !batch.gaps.is_empty() {
+            self.log(
+                "WARN",
+                format!(
+                    "Skipped {} oversized or binary EQ log lines",
+                    batch.gaps.len()
+                ),
+            );
+        }
+        if !batch.lines.is_empty() || !batch.gaps.is_empty() {
+            self.process_batch(&batch.lines, &batch.gaps, now())?;
         }
         Ok(())
     }
     pub fn process(&mut self, lines: &[String], time: DateTime) -> Result<()> {
+        self.process_batch(lines, &[], time)
+    }
+    fn process_batch(&mut self, lines: &[String], gaps: &[usize], time: DateTime) -> Result<()> {
         let counts = |r: &Raid| {
             [
                 r.pending.len(),
@@ -557,7 +576,15 @@ impl Session {
         };
         let before = counts(&self.engine.raid);
         let zone = self.engine.raid.zone.clone();
-        for line in lines {
+        let mut start = 0;
+        for &end in gaps {
+            for line in &lines[start..end] {
+                self.engine.push_line(line);
+            }
+            self.engine.discard_partial_record();
+            start = end;
+        }
+        for line in &lines[start..] {
             self.engine.push_line(line);
         }
         let r = &self.engine.raid;

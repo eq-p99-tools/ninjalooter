@@ -58,7 +58,7 @@ impl Auction {
                 value > 0 && value >= minimum && self.entries.iter().all(|e| e.1 < value)
             }
             AuctionKind::Random { target } => {
-                value <= target && !self.entries.iter().any(|e| e.0 == name)
+                value <= target && !self.entries.iter().any(|e| e.0.eq_ignore_ascii_case(name))
             }
         };
         if valid {
@@ -262,6 +262,9 @@ impl Engine {
         };
         if let Some(m) = AWARD.captures(text) {
             let item = &m[2];
+            if item.trim().is_empty() {
+                return false;
+            }
             let Some(amount) = m
                 .get(3)
                 .or_else(|| m.get(4))
@@ -315,9 +318,12 @@ impl Engine {
         }
 
         let (item, kind, standing) = if let Some(m) = OPEN.captures(text) {
-            let minimum = m
-                .get(2)
-                .and_then(|v| v.as_str().parse().ok())
+            // An absent minimum can use the item rule. An invalid one must
+            // never silently change the price or replace an existing auction.
+            let Ok(minimum) = m.get(2).map(|v| v.as_str().parse::<u32>()).transpose() else {
+                return false;
+            };
+            let minimum = minimum
                 .or_else(|| {
                     self.settings
                         .items
@@ -325,35 +331,39 @@ impl Engine {
                         .and_then(|v| u32::try_from(v.min_dkp?).ok())
                 })
                 .unwrap_or(self.settings.minimum_dkp);
-            let standing = m
-                .get(4)
-                .and_then(|v| v.as_str().parse().ok())
-                .map(|bid| (m[3].to_owned(), bid));
-            (m[1].to_owned(), AuctionKind::Dkp { minimum }, standing)
-        } else if let Some(m) = ROLL.captures(text) {
-            let Ok(target) = m[2].parse() else {
+            let Ok(bid) = m.get(4).map(|v| v.as_str().parse::<u32>()).transpose() else {
                 return false;
             };
+            let standing = bid.map(|bid| (m[3].to_owned(), bid));
+            (m[1].to_owned(), AuctionKind::Dkp { minimum }, standing)
+        } else if let Some(m) = ROLL.captures(text) {
+            let Ok(target) = m[2].parse::<u32>() else {
+                return false;
+            };
+            if target == 0 {
+                return false;
+            }
             (m[1].to_owned(), AuctionKind::Random { target }, None)
         } else {
             return false;
         };
 
+        if item.trim().is_empty() {
+            return false;
+        }
         if let Ok(cutoff) = time.checked_sub(jiff::SignedDuration::from_secs(1800)) {
             while let Some(a) = self.raid.active.iter().find(|a| a.start < cutoff) {
                 self.raid.complete(&a.item.name.clone(), cutoff);
             }
         }
-        if let AuctionKind::Random { target } = kind {
-            if target == 0
-                || self
-                    .raid
-                    .active
-                    .iter()
-                    .any(|a| a.kind == kind && !a.item.name.eq_ignore_ascii_case(&item))
-            {
-                return false;
-            }
+        if matches!(kind, AuctionKind::Random { .. })
+            && self
+                .raid
+                .active
+                .iter()
+                .any(|a| a.kind == kind && !a.item.name.eq_ignore_ascii_case(&item))
+        {
+            return false;
         }
         if let Some(i) = self.raid.active_index(&item) {
             let a = &mut self.raid.active[i];

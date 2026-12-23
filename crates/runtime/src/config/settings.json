@@ -78,7 +78,13 @@
               { "key": "kill_timer_ttl_days", "label": "Keep kill timers for days (0 keeps all)", "kind": "integer", "default": "7", "max": 999999 },
               { "key": "overview_class_order", "label": "Class order", "kind": "text", "default": "Warrior,Cleric,Bard,Magician,Wizard,Monk,Shaman,Enchanter,Rogue,Necromancer,Shadow Knight,Paladin,Druid,Ranger" }
             ],
-            "description": "Separate class names with commas to set the order in Raid Overview. Changes are saved in ninjalooter.ini."
+            "description": "Separate class names with commas to set the order in Raid Overview."
+          },
+          {
+            "fields": [
+              { "key": "export_filename", "label": "Export filename", "kind": "text", "default": "yyyy-mm-dd_{tick1name}" }
+            ],
+            "description": "yyyy-mm-dd and {tick1name} use the first raid tick’s date and name. EQDKPlus and Excel add .xlsx automatically. Leave blank for timestamped filenames."
           }
         ]
       },

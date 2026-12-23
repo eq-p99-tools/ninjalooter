@@ -270,24 +270,30 @@ async fn file_action(
                     "eqdkp" => ("Export to EQDKPlus", "Excel Spreadsheet", "xlsx"),
                     _ => ("Save a Copy", "Raid save", "json"),
                 };
-                let timestamp = ninjalooter_runtime::now()
-                    .strftime("%Y%m%d-%H%M%S")
-                    .to_string();
+                let now = ninjalooter_runtime::now();
+                let filename = if kind == "save" {
+                    format!("NinjaLooter-save-{}.json", now.strftime("%Y%m%d-%H%M%S"))
+                } else {
+                    let s = d.lock();
+                    export::workbook_filename(&s.engine.raid, &s.config, &kind, now)
+                };
                 let Some(path) = dialog
                     .set_title(title)
                     .add_filter(filter, &[ext])
-                    .set_file_name(format!("NinjaLooter-{kind}-{timestamp}.{ext}"))
+                    .set_file_name(filename)
                     .save_file()
                 else {
                     return Ok(None);
                 };
+                let root = d.lock().root.clone();
+                storage::check_destination(&root, &path, ext)?;
                 let (save, cfg) = {
                     let s = d.lock();
                     ensure!(s.load_error.is_none(), "Recording paused");
                     (s.saved(), s.config.clone())
                 };
                 let bytes = match kind.as_str() {
-                    "save" => serde_json::to_vec(&save)?,
+                    "save" => save.encode()?,
                     "eqdkp" => export::eqdkp(&save.raid, &cfg)?,
                     _ => export::excel(&save.raid, &cfg)?,
                 };
@@ -669,6 +675,14 @@ fn root() -> Result<PathBuf> {
         .context("Missing executable directory")?
         .to_owned())
 }
+fn startup_failed(error: impl std::fmt::Display) -> ! {
+    rfd::MessageDialog::new()
+        .set_title("NinjaLooter failed to start")
+        .set_description(format!("{error:#}"))
+        .show();
+    std::process::exit(1)
+}
+
 fn main() {
     #[cfg(windows)]
     if std::env::args_os()
@@ -687,7 +701,12 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _, _| focus(app)))
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            let mut session = Session::open(root()?)?;
+            // Tauri panics on errors returned by setup. Report bad local files
+            // before starting the monitor or writing any settings.
+            let mut session = match root().and_then(Session::open) {
+                Ok(session) => session,
+                Err(e) => startup_failed(e),
+            };
             if let Err(e) = session.apply_startup_version() {
                 session.log("WARN", format!("Could not record startup version: {e:#}"));
             }
@@ -773,11 +792,7 @@ fn main() {
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {
-        rfd::MessageDialog::new()
-            .set_title("NinjaLooter failed to start")
-            .set_description(format!("{e}"))
-            .show();
-        std::process::exit(1);
+        startup_failed(e);
     }
 }
 

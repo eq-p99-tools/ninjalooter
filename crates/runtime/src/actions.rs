@@ -96,7 +96,7 @@ pub fn remaining(a: &Auction, cfg: &Config, time: DateTime) -> i64 {
         .max(0)
 }
 
-pub fn announcement(a: &Auction, cfg: &Config, time: DateTime) -> String {
+fn announcement(a: &Auction, cfg: &Config, time: DateTime, closing: bool) -> Result<String> {
     let highest = a.highest();
     let player = if highest.is_empty() {
         "ROT".into()
@@ -106,7 +106,7 @@ pub fn announcement(a: &Auction, cfg: &Config, time: DateTime) -> String {
     let number = highest.first().map_or(0, |e| e.1).to_string();
     let (template, target) = match a.kind {
         AuctionKind::Random { target } => (
-            if a.end.is_some() {
+            if closing {
                 "grats_message_roll"
             } else {
                 "roll_message"
@@ -114,7 +114,7 @@ pub fn announcement(a: &Auction, cfg: &Config, time: DateTime) -> String {
             target,
         ),
         AuctionKind::Dkp { minimum } => (
-            if a.end.is_some() {
+            if closing {
                 "grats_message_bid"
             } else if highest.is_empty() {
                 "bid_message_new"
@@ -127,7 +127,6 @@ pub fn announcement(a: &Auction, cfg: &Config, time: DateTime) -> String {
     let channel = cfg.options["primary_bid_channel"]
         .trim_start_matches('/')
         .to_uppercase();
-    let mut text = format!("/{channel} ~{}", cfg.options[template]);
     let secs = remaining(a, cfg, time);
     let clock = if secs <= 30 {
         "a few moments".into()
@@ -143,7 +142,7 @@ pub fn announcement(a: &Auction, cfg: &Config, time: DateTime) -> String {
         .filter(|m| !m.classes.is_empty())
         .map_or_else(String::new, |m| format!(" ({})", m.classes.join(", ")));
     let target = target.to_string();
-    for (key, v) in [
+    let fields = [
         ("item", &a.item.name),
         ("player", &player),
         ("min", &target),
@@ -153,10 +152,37 @@ pub fn announcement(a: &Auction, cfg: &Config, time: DateTime) -> String {
         ("channel", &channel),
         ("classes", &classes),
         ("time_remaining", &clock),
-    ] {
-        text = text.replace(&format!("{{{key}}}"), v);
+    ];
+    // Expand the template once. Text from the log or item rules is literal,
+    // even if it looks like another field. Never copy a partial command.
+    const LIMIT: usize = 16 * 1024;
+    let mut text = format!("/{channel} ~");
+    let mut parts = cfg.options[template].split('{');
+    text.push_str(parts.next().unwrap_or_default());
+    for part in parts {
+        if let Some((value, tail)) = part.split_once('}').and_then(|(key, tail)| {
+            fields
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| (*value, tail))
+        }) {
+            ensure!(
+                text.len() + value.len() + tail.len() <= LIMIT,
+                "Auction message is too long"
+            );
+            text.push_str(value);
+            text.push_str(tail);
+        } else {
+            text.push('{');
+            text.push_str(part);
+        }
     }
-    text
+    ensure!(text.len() <= LIMIT, "Auction message is too long");
+    ensure!(
+        !text.contains(['\n', '\r', '\0']),
+        "Auction messages must be a single line"
+    );
+    Ok(text)
 }
 
 fn add_player(raid: &mut Raid, cfg: &Config, tick: &str, name: &str, replace: &str) -> Result<()> {
@@ -248,10 +274,18 @@ pub fn apply(
             let a = raid
                 .start(index, kind, time, cfg.settings.alliance.clone())
                 .context("An auction for this item is already active")?;
+            let text = match announcement(a, cfg, time, false) {
+                Ok(text) => text,
+                Err(err) => {
+                    // start moved this exact drop from pending to the end of active.
+                    let started = raid.active.pop().context("Missing new auction")?;
+                    raid.pending.insert(index, started.item);
+                    return Err(err);
+                }
+            };
             if !random && minimum.is_some() {
                 a.item.minimum = minimum;
             }
-            let text = announcement(a, cfg, time);
             raid.next_roll = cursor;
             return Ok(Some(text));
         }
@@ -272,9 +306,11 @@ pub fn apply(
             raid.pending.push(raid.active.remove(i).item);
         }
         Complete { id } => {
-            let name = raid.active[active(raid, &id)?].item.name.clone();
-            let a = raid.complete(&name, time).context("Missing auction")?;
-            return Ok(Some(announcement(a, cfg, time)));
+            let a = &raid.active[active(raid, &id)?];
+            let text = announcement(a, cfg, time, true)?;
+            raid.complete(&a.item.name.clone(), time)
+                .context("Missing auction")?;
+            return Ok(Some(text));
         }
         Reopen { id } => {
             let i = raid
@@ -283,6 +319,7 @@ pub fn apply(
                 .position(|a| a.item.id == id)
                 .context("Auction not found")?;
             let old = &raid.history[i];
+            crate::storage::validate_rolls(old)?;
             ensure!(
                 !raid
                     .active
@@ -315,7 +352,7 @@ pub fn apply(
                 .chain(&raid.history)
                 .find(|a| a.item.id == id)
                 .context("Missing auction")?;
-            return Ok(Some(announcement(a, cfg, time)));
+            return Ok(Some(announcement(a, cfg, time, a.end.is_some())?));
         }
         Entries {
             id,

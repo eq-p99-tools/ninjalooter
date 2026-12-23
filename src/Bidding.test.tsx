@@ -232,6 +232,15 @@ it("keeps the edited player attached to the same bid across a live reorder and c
   await screen.findByText("This auction is no longer available.");
 });
 
+it("renders imported item names that coincide with inherited object keys", async () => {
+  const { raid } = setup();
+  raid.pending.push(drop("constructor"));
+  raid.active.push(auction("__proto__", false));
+  render(<App />);
+  await screen.findByText("constructor");
+  expect(within(table("Active auctions")).getByText("__proto__")).toBeTruthy();
+});
+
 it("opens the exact auction and sends the selected drop, timer, clipboard, undo and Wiki commands", async () => {
   const { calls } = setup();
   render(<App />);

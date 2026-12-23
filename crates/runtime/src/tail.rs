@@ -9,6 +9,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+// EQ records are short. Bound a single record independently of the log file size.
+pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct LogFile {
     pub path: PathBuf,
@@ -24,6 +27,8 @@ pub struct LogFile {
 }
 
 fn describe(path: PathBuf) -> Option<LogFile> {
+    // The full path must round-trip through JSON for snapshots and replay.
+    path.to_str()?;
     let filename = path.file_name()?.to_str()?;
     let name = filename.to_ascii_lowercase();
     let (character, server) = name
@@ -93,12 +98,15 @@ struct Cursor {
     offset: u64,
     anchor: Vec<u8>,
     partial: Vec<u8>,
+    discarding: bool,
 }
 
 #[derive(Default)]
 pub struct Batch {
     pub switched: bool,
     pub lines: Vec<String>,
+    // Positions where a damaged record interrupted a multi-line /who or roll.
+    pub(crate) gaps: Vec<usize>,
 }
 
 impl Tail {
@@ -170,6 +178,7 @@ impl Cursor {
             || (!self.anchor.is_empty() && read_anchor(&mut input, self.offset)? != self.anchor)
         {
             self.partial.clear();
+            self.discarding = false;
             self.offset = 0;
             batch.switched = true;
         }
@@ -182,22 +191,28 @@ impl Cursor {
         let offset = self.offset + bytes.len() as u64;
         self.anchor = read_anchor(&mut input, offset)?;
         self.offset = offset;
-        self.partial.extend(bytes);
-        let mut start = 0;
-        for (i, &ch) in self.partial.iter().enumerate() {
-            if ch == b'\n' {
-                batch.lines.push(
-                    String::from_utf8_lossy(&self.partial[start..i])
-                        .trim_end_matches('\r')
-                        .to_owned(),
-                );
-                start = i + 1;
+        for chunk in bytes.split_inclusive(|b| *b == b'\n') {
+            let complete = chunk.ends_with(b"\n");
+            if !self.discarding {
+                if self.partial.len() + chunk.len() > MAX_LINE_BYTES || chunk.contains(&0) {
+                    self.partial.clear();
+                    self.discarding = true;
+                    batch.gaps.push(batch.lines.len());
+                } else {
+                    self.partial.extend_from_slice(chunk);
+                }
             }
-        }
-        self.partial.drain(..start);
-        if self.partial.len() > 1024 * 1024 {
-            self.partial.clear();
-            anyhow::bail!("Discarded oversized incomplete EQ log line")
+            if complete {
+                if !self.discarding {
+                    batch.lines.push(
+                        String::from_utf8_lossy(&self.partial)
+                            .trim_end_matches(['\r', '\n'])
+                            .to_owned(),
+                    );
+                }
+                self.partial.clear();
+                self.discarding = false;
+            }
         }
         Ok(())
     }

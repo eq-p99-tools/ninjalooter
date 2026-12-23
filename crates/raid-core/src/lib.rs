@@ -222,10 +222,14 @@ pub struct Engine {
 
 impl Engine {
     pub fn reset_stream(&mut self) {
+        self.discard_partial_record();
+        self.raid.zone = None;
+    }
+
+    pub fn discard_partial_record(&mut self) {
         self.last_tick = None;
         self.who = None;
         self.roller = None;
-        self.raid.zone = None;
     }
     pub fn new(mode: Mode, settings: Settings) -> Self {
         Self {

@@ -17,7 +17,7 @@ fn audio(alert: &Alert, path: &str, root: &Path) -> Result<Vec<u8>> {
     if !path.is_empty() {
         let file = root.join(path);
         if file.is_file() || !path.replace('\\', "/").starts_with("data/sounds/") {
-            return Ok(std::fs::read(file)?);
+            return ninjalooter_runtime::storage::read_limited(&file, 32 * 1024 * 1024);
         }
     }
     let data: &[u8] = match alert.kind {

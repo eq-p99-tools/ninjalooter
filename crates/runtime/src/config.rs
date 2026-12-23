@@ -1,15 +1,15 @@
-use crate::storage::atomic;
+use crate::storage::{atomic, read_limited};
 use anyhow::{ensure, Context, Result};
 use raid_core::{Channel, Item, Settings};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
-    fs,
     path::Path,
     sync::Arc,
 };
 
 pub type Options = BTreeMap<String, String>;
+const MAX_INI_BYTES: u64 = 1024 * 1024;
 pub const SHIPPED:&str = "Good Guys:Good Guys;Lineage:Lineage,Venerate,Syndicate,Smoking Lounge;Castle:Castle,Ancient Blood,Gathered Might,Freya's Chariot,Black Lotus,Akatsuki,Dungeon Crawlers of Norrath,Senpai;Kingdom:Kingdom,Karens of Karana;";
 mod schema;
 
@@ -118,7 +118,8 @@ impl Config {
     pub fn open(root: &Path) -> Result<Self> {
         let path = root.join("ninjalooter.ini");
         let raw = if path.try_exists()? {
-            fs::read_to_string(path)?
+            String::from_utf8(read_limited(&path, MAX_INI_BYTES)?)
+                .context("Invalid text encoding in ninjalooter.ini")?
         } else {
             String::new()
         };
@@ -149,7 +150,7 @@ impl Config {
         if options["primary_bid_channel"] == "unset" {
             options.insert("primary_bid_channel".into(), "auc".into());
         }
-        let mut cfg = Self::build(raw, options)?;
+        let mut cfg = Self::build(raw, options).context("Check the settings in ninjalooter.ini")?;
         cfg.settings.items = load_item_rules(root)?;
         Ok(cfg)
     }
@@ -246,16 +247,11 @@ impl Config {
         }
         let path = root.join("ninjalooter.ini");
         let startup = updates.len() == 1 && updates.contains_key("last_run_version");
-        if startup {
-            ensure!(
-                !path.is_symlink(),
-                "Skipping version write through a linked settings file"
-            );
-            ensure!(
-                self.raw.is_empty() || path.try_exists()?,
-                "Settings file removed during startup"
-            );
-        }
+        ensure!(!path.is_symlink(), "Cannot replace a linked settings file");
+        ensure!(
+            self.raw.is_empty() || path.try_exists()?,
+            "Settings file removed. Restart before saving."
+        );
         if path.try_exists()? {
             if startup {
                 ensure!(
@@ -264,10 +260,11 @@ impl Config {
                 );
             }
             ensure!(
-                fs::read_to_string(&path)? == self.raw,
+                read_limited(&path, MAX_INI_BYTES)? == self.raw.as_bytes(),
                 "Settings changed on disk. Restart before saving."
             );
         }
+        let mut expected = parse(&self.raw);
         let mut raw = self.raw.clone();
         for (k, v) in std::mem::take(&mut updates) {
             let (section, field) = k.split_once('.').unwrap_or(("default", &k));
@@ -293,13 +290,19 @@ impl Config {
                     .split_once(['=', ':'])
                     .is_some_and(|(s, _)| s.trim().eq_ignore_ascii_case(field))
             });
-            let val = if field.contains("message") {
+            let remove = v.is_empty() && matches!(field, "alliances" | "extra_alliances");
+            if remove {
+                expected.remove(&k);
+            } else {
+                expected.insert(k.clone(), v.clone());
+            }
+            let val = if field.contains("message") || v.trim() != v || v.starts_with(['"', '\'']) {
                 format!("\"{v}\"")
             } else {
                 v
             };
             let line = format!("{field} = {val}");
-            if val.is_empty() && matches!(field, "alliances" | "extra_alliances") {
+            if remove {
                 if let Some(i) = idx {
                     lines.remove(i);
                 }
@@ -311,19 +314,13 @@ impl Config {
             raw = lines.join("\r\n") + "\r\n";
         }
         let backup = root.join("ninjalooter.ini.bak");
-        if startup {
-            // A launch must never replace a previous user settings backup or
-            // rewrite an ambiguous INI in a way that changes other options.
-            let mut expected = parse(&self.raw);
-            expected.insert(
-                "last_run_version".into(),
-                cfg.options["last_run_version"].clone(),
-            );
-            ensure!(
-                parse(&raw) == expected,
-                "Cannot safely update the version in this settings file"
-            );
-        }
+        ensure!(raw.len() as u64 <= MAX_INI_BYTES, "Settings exceed 1 MiB");
+        // Fail before touching either file if duplicate keys or sections would
+        // cause the next launch to see different settings from the active ones.
+        ensure!(
+            parse(&raw) == expected,
+            "Cannot safely save settings. Check ninjalooter.ini for duplicate keys or sections."
+        );
         if !self.raw.is_empty() && (!startup || !backup.try_exists()?) {
             atomic(&backup, self.raw.as_bytes())?;
         }
@@ -338,7 +335,8 @@ pub fn load_item_rules(root: &Path) -> Result<Arc<HashMap<String, Item>>> {
     let path = root.join("item_data.json");
     if path.try_exists()? {
         let custom: HashMap<String, Item> =
-            serde_json::from_slice(&fs::read(path)?).context("Invalid item_data.json")?;
+            serde_json::from_slice(&read_limited(&path, 16 * 1024 * 1024)?)
+                .context("Invalid item_data.json")?;
         Arc::make_mut(&mut items)
             .extend(custom.into_iter().map(|(n, i)| (n.to_ascii_lowercase(), i)));
     }
@@ -348,6 +346,7 @@ pub fn load_item_rules(root: &Path) -> Result<Arc<HashMap<String, Item>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn legacy_settings_survive_roundtrip_and_detect_an_external_edit() {

@@ -5,7 +5,7 @@ use raid_core::{DateTime, Engine, Mode, Raid, Scan, Settings};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -88,7 +88,14 @@ pub fn run(
     loop {
         ensure!(!cancel.load(Ordering::Relaxed), "Import cancelled");
         buf.clear();
-        let n = read.read_until(b'\n', &mut buf)?;
+        let n = read
+            .by_ref()
+            .take(tail::MAX_LINE_BYTES as u64 + 1)
+            .read_until(b'\n', &mut buf)?;
+        ensure!(
+            n <= tail::MAX_LINE_BYTES && !buf.contains(&0),
+            "Oversized or binary EQ log line at byte {offset}. Check the log before importing."
+        );
         if n == 0 {
             break;
         }

@@ -21,6 +21,78 @@ pub fn eq(time: DateTime, cfg: &Config) -> String {
         .to_string()
 }
 
+/// Suggest a leaf name only. The native picker still chooses the destination.
+pub fn workbook_filename(raid: &Raid, cfg: &Config, kind: &str, now: DateTime) -> String {
+    let timestamped = || format!("NinjaLooter-{kind}-{}.xlsx", now.strftime("%Y%m%d-%H%M%S"));
+    let pattern = cfg.options["export_filename"].trim();
+    if pattern.is_empty() {
+        return timestamped();
+    }
+
+    // Replay can append older ticks. Ignore ordinary /who snapshots.
+    let first = raid
+        .ticks
+        .iter()
+        .filter(|t| t.raidtick)
+        .min_by_key(|t| t.time);
+    let date = local(first.map_or(now, |t| t.time), cfg)
+        .strftime("%Y-%m-%d")
+        .to_string();
+    let name = first
+        .map(|t| t.name.trim())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("Raid");
+    // Limit expansion even for a malformed INI or a legacy save with an unbounded name.
+    let suggested = pattern[..pattern.floor_char_boundary(256)]
+        .replace("yyyy-mm-dd", &date)
+        .replace("{tick1name}", &name[..name.floor_char_boundary(256)]);
+    let stem = workbook_stem(&suggested);
+    if stem.is_empty() {
+        timestamped()
+    } else {
+        format!("{stem}.xlsx")
+    }
+}
+
+fn workbook_stem(suggested: &str) -> String {
+    let mut clean = suggested.replace(
+        |c: char| {
+            c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+        },
+        "-",
+    );
+    // Leave space for the folder, a possible device-name prefix and .xlsx.
+    // A UTF-8 byte bound also bounds the number of Windows UTF-16 code units.
+    clean.truncate(clean.floor_char_boundary(160));
+    let mut stem = clean.trim_matches([' ', '.']);
+    while stem.to_ascii_lowercase().ends_with(".xlsx") {
+        stem = stem[..stem.len() - 5].trim_end_matches([' ', '.']);
+    }
+    // Windows reserves device names even when followed by an extension.
+    let device = stem
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_ascii_uppercase();
+    if matches!(
+        device.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || device
+        .strip_prefix("COM")
+        .or_else(|| device.strip_prefix("LPT"))
+        .is_some_and(|n| {
+            matches!(
+                n,
+                "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+            )
+        })
+    {
+        return format!("_{stem}");
+    }
+    stem.to_owned()
+}
+
 pub fn tick_lines(tick: &Attendance, cfg: &Config) -> Vec<String> {
     let time = eq(tick.time, cfg);
     tick.players
@@ -63,7 +135,11 @@ pub(crate) fn tick_name(request: &str) -> String {
         .replace('*', "")
 }
 fn unique(request: &str, used: &mut HashSet<String>) -> String {
-    let clean = tick_name(request);
+    // Imported names can also contain characters that break worksheet XML.
+    let clean = tick_name(request).replace(
+        |c: char| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'),
+        "-",
+    );
     let clean = clean.trim_matches(['\'', ' ']);
     let base = if clean.is_empty() || clean.eq_ignore_ascii_case("history") {
         "Tick"

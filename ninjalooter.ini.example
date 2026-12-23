@@ -50,6 +50,8 @@ grats_message_roll = "Gratss {player} on [{item}] with {roll} / {target}!"
 # The old excel export function was causing confusion.
 # You can manually enable it if you REALLY want to use it.
 allow_excel_export = False
+# Suggested name for EQDKPlus and Excel exports. Leave blank for timestamped names.
+export_filename = yyyy-mm-dd_{tick1name}
 confirm_exit = False
 # On export, attach loot to the tick with a timestamp before it, rather than after
 tick_before_loot = True

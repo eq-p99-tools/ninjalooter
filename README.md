@@ -40,6 +40,14 @@ file without restarting. NinjaLooter 2 ignores legacy Google Sheets settings.
 NinjaLooter uses your operating system’s file picker for log folders, raid
 files, exports and alert sounds.
 
+Under **Settings… → Raid data**, **Export filename** defaults to
+`yyyy-mm-dd_{tick1name}`. For a first raid tick named Vulak on December 24,
+2026, both spreadsheet exports suggest `2026-12-24_Vulak.xlsx`. The date
+uses your export time zone. An unnamed tick uses `Raid`. With no raid ticks,
+the date is today’s. Leave the field blank for the old timestamped names.
+NinjaLooter shortens long suggestions and replaces invalid filename characters
+without changing the raid.
+
 See [the port notes](docs/rust-port.md) for behavior changes, tests and packaging.
 For player-facing changes, [add a release note](releasenotes/README.md) to your pull request.
 

@@ -185,6 +185,115 @@ fn xml(bytes: &[u8], entry: &str) -> String {
     s
 }
 #[test]
+fn workbook_names_use_the_first_raid_tick_and_persist_custom_patterns() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("ninjalooter.ini"),
+        "[default]\nexport_time_in_eastern = false\n",
+    )
+    .unwrap();
+    let cfg = Config::open(root).unwrap();
+    let now = "2026-12-25T01:02:03".parse().unwrap();
+    let mut engine = Engine::new(Mode::Full, Settings::default());
+    assert_eq!(
+        export::workbook_filename(&engine.raid, &cfg, "eqdkp", now),
+        "2026-12-25_Raid.xlsx"
+    );
+    for line in fixture() {
+        engine.push_line(&line);
+    }
+    let raid = &mut engine.raid;
+    let mut first = raid.ticks[0].clone();
+    raid.ticks[0].raidtick = false;
+    raid.ticks[0].name = "Unmarked".into();
+    first.time = "2026-12-24T23:40:00".parse().unwrap();
+    first.name = "Vulak".into();
+    let mut later = first.clone();
+    later.name = "Second".into();
+    later.time = now;
+    raid.ticks.extend([later, first]);
+    for kind in ["eqdkp", "excel"] {
+        assert_eq!(
+            export::workbook_filename(raid, &cfg, kind, now),
+            "2026-12-24_Vulak.xlsx"
+        );
+    }
+    raid.ticks[2].name.clear();
+    assert_eq!(
+        export::workbook_filename(raid, &cfg, "excel", now),
+        "2026-12-24_Raid.xlsx"
+    );
+    let set = |cfg: &Config, pattern: &str| {
+        cfg.change(root, [("export_filename".into(), pattern.into())].into())
+            .unwrap();
+        Config::open(root).unwrap()
+    };
+    let cfg = set(&cfg, "DKP_{tick1name}_yyyy-mm-dd.XLSX");
+    raid.ticks[2].name = "Sky".into();
+    assert_eq!(
+        export::workbook_filename(raid, &cfg, "excel", now),
+        "DKP_Sky_2026-12-24.xlsx"
+    );
+    let cfg = set(&cfg, "");
+    for kind in ["eqdkp", "excel"] {
+        assert_eq!(
+            export::workbook_filename(raid, &cfg, kind, now),
+            format!("NinjaLooter-{kind}-20261225-010203.xlsx")
+        );
+    }
+}
+
+#[test]
+fn unusual_tick_names_produce_writable_workbooks_inside_the_selected_folder() {
+    let dir = tempdir().unwrap();
+    let mut cfg = Config::open(dir.path()).unwrap();
+    cfg.options
+        .insert("export_filename".into(), "{tick1name}".into());
+    cfg.options.insert("restrict_export".into(), "false".into());
+    let mut engine = Engine::new(Mode::Full, Settings::default());
+    for line in fixture() {
+        engine.push_line(&line);
+    }
+    let raid = &mut engine.raid;
+    let now = "2026-12-25T01:02:03".parse().unwrap();
+    for (name, expected) in [
+        ("../path\\Vulak:<>\"|?*\0", "-path-Vulak--------.xlsx"),
+        ("cOn", "_cOn.xlsx"),
+        ("NUL.txt", "_NUL.txt.xlsx"),
+        ("LPT²", "_LPT².xlsx"),
+        ("Sky. . ", "Sky.xlsx"),
+        ("...", ""),
+        (&"龍🐉".repeat(300), ""),
+    ] {
+        raid.ticks[0].name = name.into();
+        for kind in ["eqdkp", "excel"] {
+            let file = export::workbook_filename(raid, &cfg, kind, now);
+            if !expected.is_empty() {
+                assert_eq!(file, expected);
+            } else if name == "..." {
+                assert_eq!(file, format!("NinjaLooter-{kind}-20261225-010203.xlsx"));
+            } else {
+                assert!(file.starts_with("龍🐉"));
+            }
+            assert!(file.ends_with(".xlsx") && file.len() <= 166);
+            let path = dir.path().join(&file);
+            assert_eq!(path.parent(), Some(dir.path()));
+            let bytes = if kind == "eqdkp" {
+                export::eqdkp(raid, &cfg)
+            } else {
+                export::excel(raid, &cfg)
+            }
+            .unwrap();
+            ninjalooter_runtime::storage::atomic(&path, &bytes).unwrap();
+            let manifest = xml(&fs::read(path).unwrap(), "xl/workbook.xml");
+            assert!(manifest.contains("<sheet ") && !manifest.contains('\0'));
+            assert_eq!(raid.ticks[0].name, name);
+        }
+    }
+}
+
+#[test]
 fn workbooks_carry_the_authoritative_award_and_respect_tick_direction() {
     let dir = tempdir().unwrap();
     let mut cfg = Config::open(dir.path()).unwrap();

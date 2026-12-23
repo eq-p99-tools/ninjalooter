@@ -83,7 +83,7 @@ export function Pending({ ignored = false }: { ignored?: boolean }) {
   ];
   if (!ignored) columns.push(["Min. DKP", rule]);
   columns.push(
-    ["Restrictions", (r) => items[r.name]?.classes.join(", ") || ""],
+    ["Restrictions", (r) => items[r.name]?.classes?.join(", ") || ""],
     ["Droppable", (r) => droppable(items[r.name])],
   );
   const [edit, set] = useState<{ id: string; amount: string } | null>(null);
@@ -318,7 +318,7 @@ function Auctions({ history = false }: { history?: boolean }) {
         }
         columns={[
           ["Item", (r) => r.item.name],
-          ["Restrictions", (r) => items[r.item.name]?.classes.join(", ") || ""],
+          ["Restrictions", (r) => items[r.item.name]?.classes?.join(", ") || ""],
           ["Droppable", (r) => droppable(items[r.item.name])],
           [
             "Rand/Min",

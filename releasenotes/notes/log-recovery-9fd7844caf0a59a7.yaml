@@ -1,0 +1,3 @@
+fixes:
+  - "Live monitoring skips damaged log lines without counting fragments as new events. Replay stops before importing a damaged log."
+  - "**Save a Copy** and spreadsheet exports now protect NinjaLooter’s own raid and settings files from accidental overwrites."

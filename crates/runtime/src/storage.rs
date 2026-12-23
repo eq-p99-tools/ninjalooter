@@ -5,10 +5,67 @@ use raid_core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{fs, io::Write, path::Path};
+use std::{
+    fs,
+    io::{Read, Write},
+    path::Path,
+};
 use uuid::Uuid;
 
 pub const NATIVE: &str = "state-v2.json";
+const MAX_SAVE_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Read a single, finite local input. Logs use their own streaming reader.
+pub fn read_limited(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
+    let meta = fs::metadata(path)?;
+    ensure!(
+        meta.is_file(),
+        "Expected a regular file: {}",
+        path.display()
+    );
+    let too_large = || {
+        format!(
+            "File exceeds the {} MiB limit: {}",
+            max_bytes / 1024 / 1024,
+            path.display()
+        )
+    };
+    ensure!(meta.len() <= max_bytes, "{}", too_large());
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 <= max_bytes, "{}", too_large());
+    Ok(bytes)
+}
+
+/// Native picker filters are advisory. Never let Save a Copy replace live data.
+pub fn check_destination(root: &Path, path: &Path, extension: &str) -> Result<()> {
+    ensure!(!path.is_symlink(), "Choose a file instead of a link.");
+    ensure!(
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(extension)),
+        "Choose a filename ending in .{extension}."
+    );
+    if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+        let managed = [
+            NATIVE,
+            "state-v2.previous.json",
+            "state.json",
+            "item_data.json",
+        ];
+        if managed.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            ensure!(
+                path.parent()
+                    .context("Missing output folder")?
+                    .canonicalize()?
+                    != root.canonicalize()?,
+                "Choose another name. NinjaLooter manages {name} in this folder."
+            );
+        }
+    }
+    Ok(())
+}
 
 pub fn atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file =
@@ -39,23 +96,29 @@ impl Default for Save {
 
 impl Save {
     pub fn read(path: &Path) -> Result<Self> {
-        Self::decode(&fs::read(path)?, true)
+        Self::decode(&read_limited(path, MAX_SAVE_BYTES)?, true)
     }
     fn decode(bytes: &[u8], legacy: bool) -> Result<Self> {
         let value: Value = serde_json::from_slice(bytes)?;
         let mut save = if !legacy || value.get("schema").is_some() {
-            let native: Self = serde_json::from_value(value)?;
-            ensure!(native.schema == 2, "Unsupported save format");
-            native
+            serde_json::from_value(value)?
         } else {
             migrate(&value)?
         };
+        save.validate()?;
+        sanitize_view(&mut save.view);
+        save.raid.infer_observations();
+        Ok(save)
+    }
+
+    fn validate(&self) -> Result<()> {
+        ensure!(self.schema == 2, "Unsupported save format");
         let mut ids = std::collections::HashSet::new();
-        for id in save.raid.ticks.iter().map(|t| &t.id).chain(
-            save.raid
+        for id in self.raid.ticks.iter().map(|t| &t.id).chain(
+            self.raid
                 .creditt
                 .iter()
-                .chain(&save.raid.gratss)
+                .chain(&self.raid.gratss)
                 .map(|m| &m.id),
         ) {
             ensure!(
@@ -63,21 +126,37 @@ impl Save {
                 "Duplicate or empty attendance record ID"
             );
         }
-        for drop in save.raid.pending.iter().chain(&save.raid.ignored).chain(
-            save.raid
+        for drop in self.raid.pending.iter().chain(&self.raid.ignored).chain(
+            self.raid
                 .active
                 .iter()
-                .chain(&save.raid.history)
+                .chain(&self.raid.history)
                 .map(|a| &a.item),
         ) {
             ensure!(
-                !drop.id.is_empty() && ids.insert(&drop.id),
-                "Duplicate or empty item ID"
+                !drop.name.trim().is_empty() && !drop.id.is_empty() && ids.insert(&drop.id),
+                "Missing item name or invalid item ID"
             );
         }
-        sanitize_view(&mut save.view);
-        save.raid.infer_observations();
-        Ok(save)
+        // Incoming bids are matched by item and rolls by target. Either must
+        // select exactly one live auction, even after loading a legacy save.
+        let mut items = std::collections::HashSet::new();
+        let mut targets = std::collections::HashSet::new();
+        for a in &self.raid.active {
+            ensure!(
+                a.end.is_none() && items.insert(a.item.name.to_ascii_lowercase()),
+                "Invalid or duplicate active auction for {}",
+                a.item.name
+            );
+            if let AuctionKind::Random { target } = a.kind {
+                ensure!(
+                    targets.insert(target),
+                    "Duplicate active roll target {target}"
+                );
+                validate_rolls(a)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn load(root: &Path) -> Result<Self> {
@@ -91,11 +170,21 @@ impl Save {
         Ok(Self::default())
     }
 
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        self.validate()?;
+        let data = serde_json::to_vec(self)?;
+        ensure!(
+            data.len() as u64 <= MAX_SAVE_BYTES,
+            "Raid save exceeds 128 MiB"
+        );
+        Ok(data)
+    }
+
     pub fn write(&self, root: &Path) -> Result<()> {
         let path = root.join(NATIVE);
-        let data = serde_json::to_vec(self)?;
+        let data = self.encode()?;
         if path.try_exists()? {
-            let old = fs::read(&path)?;
+            let old = read_limited(&path, MAX_SAVE_BYTES)?;
             if old == data {
                 return Ok(());
             }
@@ -111,8 +200,23 @@ impl Save {
             crate::now().strftime("%Y%m%d-%H%M%S"),
             id()
         );
-        atomic(&root.join(name), &serde_json::to_vec(self)?)
+        atomic(&root.join(name), &self.encode()?)
     }
+}
+
+pub(crate) fn validate_rolls(a: &Auction) -> Result<()> {
+    if let AuctionKind::Random { target } = a.kind {
+        ensure!(target > 0, "Roll target must be positive");
+        let mut seen = std::collections::HashSet::new();
+        ensure!(
+            a.entries.iter().all(|(player, roll)| *roll <= target
+                && !player.trim().is_empty()
+                && seen.insert(player.to_ascii_lowercase())),
+            "Invalid player, duplicate player or out-of-range roll for {}",
+            a.item.name
+        );
+    }
+    Ok(())
 }
 
 pub fn sanitize_view(view: &mut Value) {
