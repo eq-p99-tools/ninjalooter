@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   release:
-    uses: eq-p99-tools/release-workflows/.github/workflows/tauri-release.yml@10dfcc75448024f2adcfedbf1ed9370dcf6c4918
+    uses: eq-p99-tools/release-workflows/.github/workflows/tauri-release.yml@7ddbaf6f8aadb267da510fa65cca2803bafb9a9c
     permissions:
       contents: write
       actions: read
