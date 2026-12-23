@@ -32,6 +32,7 @@ jobs:
       - uses: eq-p99-tools/release-workflows/actions/rust-ci@v1
         with:
           components: rustfmt,clippy
+          cache-branch: rust
       - uses: eq-p99-tools/release-workflows/actions/tauri-frontend@v1
         with:
           manager: pnpm
