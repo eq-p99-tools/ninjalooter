@@ -13,7 +13,8 @@ pattern!(WHO_START, r"^Players [oi]n EverQuest:");
 pattern!(WHO_END, r"^There (?:are|is) \d+ players? in (.+)\.$");
 pattern!(
     PLAYER,
-    r"^(?:AFK +)?(?:<LINKDEAD> *)?\[(?:(\d+) )?([A-Za-z ]+)\] +(\w+)(?: *\([^)]+\))?(?: *<([^>]+)>)?"
+    // Some servers name the class after the title: [60 Arch Mage (Magician)].
+    r"^(?:AFK +|<LINKDEAD> *|\* *GM *\* *)*\[(?:(\d+) )?([A-Za-z ]+?)(?: \(([A-Za-z ]+)\))?\] +(\w+)(?: *\([^)]+\))?(?: *<([^>]+)>)?"
 );
 pattern!(TICK, r"(?i)raid ?tick");
 pattern!(
@@ -130,15 +131,16 @@ impl Engine {
 
     fn record_player(&mut self, m: regex::Captures<'_>, time: DateTime) {
         let Some(who) = &mut self.who else { return };
-        let name = &m[3];
+        let name = &m[4];
+        let class = m.get(3).map_or(&m[2], |v| v.as_str());
         let player = Player {
             class: RULES
                 .titles
-                .get(&m[2])
+                .get(class)
                 .cloned()
-                .unwrap_or_else(|| m[2].to_owned()),
+                .unwrap_or_else(|| class.to_owned()),
             level: m.get(1).and_then(|v| v.as_str().parse().ok()).unwrap_or(0),
-            guild: m.get(4).map(|v| v.as_str().to_owned()),
+            guild: m.get(5).map(|v| v.as_str().to_owned()),
         };
         self.raid.observe(
             name,
