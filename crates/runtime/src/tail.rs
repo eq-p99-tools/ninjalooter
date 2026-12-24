@@ -1,5 +1,7 @@
 //! Track byte positions, never deduplicate by text. EQ often emits identical lines.
+//! Only in a log that starts over, look for the last line read before.
 use anyhow::{Context, Result};
+use raid_core::timestamp;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -11,6 +13,7 @@ use std::{
 
 // EQ records are short. Bound a single record independently of the log file size.
 pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024;
+const READ_LIMIT: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct LogFile {
@@ -88,6 +91,7 @@ pub fn files(root: &Path) -> Result<Vec<LogFile>> {
 pub struct Tail {
     pub current: Option<LogFile>,
     known: HashMap<PathBuf, Cursor>,
+    last_line: Option<String>,
     initialized: bool,
     rescan: bool,
 }
@@ -99,6 +103,7 @@ struct Cursor {
     anchor: Vec<u8>,
     partial: Vec<u8>,
     discarding: bool,
+    rereading: bool,
 }
 
 #[derive(Default)]
@@ -107,6 +112,27 @@ pub struct Batch {
     pub lines: Vec<String>,
     // Positions where a damaged record interrupted a multi-line /who or roll.
     pub(crate) gaps: Vec<usize>,
+}
+
+impl Batch {
+    fn last_line(&self) -> Option<&String> {
+        self.lines.iter().rfind(|line| timestamp(line).is_some())
+    }
+
+    /// Drop the lines up to the last one read before, or older than it.
+    /// Return whether there can be more of them.
+    fn drop_known(&mut self, last: &str) -> bool {
+        let time = timestamp(last);
+        let new = match self.lines.iter().rposition(|line| line == last) {
+            Some(known) => Some(known + 1),
+            None => self.lines.iter().position(|line| timestamp(line) >= time),
+        };
+        let known = new.unwrap_or(self.lines.len());
+        self.lines.drain(..known);
+        self.gaps.retain(|gap| *gap >= known);
+        self.gaps.iter_mut().for_each(|gap| *gap -= known);
+        new.is_none()
+    }
 }
 
 impl Tail {
@@ -134,6 +160,13 @@ impl Tail {
                         },
                     );
                 }
+                let mut end = Cursor {
+                    offset: newest.length.saturating_sub(READ_LIMIT),
+                    ..Default::default()
+                };
+                let mut old = Batch::default();
+                end.read(newest, None, &mut old)?;
+                self.last_line = old.last_line().cloned();
             }
             self.rescan = false;
             match current {
@@ -164,7 +197,10 @@ impl Tail {
                 ..Default::default()
             };
         }
-        cursor.read(&file, &mut batch)?;
+        cursor.read(&file, self.last_line.as_deref(), &mut batch)?;
+        if let Some(line) = batch.last_line() {
+            self.last_line = Some(line.clone());
+        }
         self.initialized = true;
         self.current = Some(file);
         Ok(batch)
@@ -172,7 +208,7 @@ impl Tail {
 }
 
 impl Cursor {
-    fn read(&mut self, file: &LogFile, batch: &mut Batch) -> Result<()> {
+    fn read(&mut self, file: &LogFile, last_line: Option<&str>, batch: &mut Batch) -> Result<()> {
         let mut input = File::open(&file.path)?;
         if file.length < self.offset
             || (!self.anchor.is_empty() && read_anchor(&mut input, self.offset)? != self.anchor)
@@ -182,11 +218,18 @@ impl Cursor {
             self.offset = 0;
             batch.switched = true;
         }
+        // Tools such as GINA trim a log or move it into a subfolder. A log that
+        // starts over can hold old lines then, and only its end can be new.
+        if self.offset == 0 && last_line.is_some() {
+            self.offset = file.length.saturating_sub(READ_LIMIT);
+            self.discarding = self.offset > 0;
+            self.rereading = true;
+        }
         input.seek(SeekFrom::Start(self.offset))?;
         let mut bytes = Vec::new();
         input
             .by_ref()
-            .take((file.length - self.offset).min(1024 * 1024))
+            .take((file.length - self.offset).min(READ_LIMIT))
             .read_to_end(&mut bytes)?;
         let offset = self.offset + bytes.len() as u64;
         self.anchor = read_anchor(&mut input, offset)?;
@@ -213,6 +256,9 @@ impl Cursor {
                 self.partial.clear();
                 self.discarding = false;
             }
+        }
+        if let Some(last) = last_line.filter(|_| self.rereading) {
+            self.rereading = batch.drop_known(last);
         }
         Ok(())
     }

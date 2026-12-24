@@ -52,6 +52,58 @@ fn live_reader_follows_offsets_and_not_line_text() {
 }
 
 #[test]
+fn a_moved_or_trimmed_log_repeats_nothing() {
+    let dir = tempdir().unwrap();
+    let archive = dir.path().join("Logs/Archive");
+    fs::create_dir_all(&archive).unwrap();
+    let log = dir.path().join("Logs/eqlog_bill_green.txt");
+    let line = |second, text: &str| format!("[Sun Aug 16 22:46:0{second} 2020] {text}\r\n");
+    let killed = |second, name| line(second, &format!("{name} has been slain by Jim!"));
+    let write = |text: String| {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        append(&log, &text);
+    };
+    let new_kills = |session: &mut Session| {
+        session.step(true).unwrap();
+        std::mem::take(&mut session.engine.raid.kills)
+            .iter()
+            .map(|kill| format!("{} in {}", kill.name, kill.effective_zone()))
+            .collect::<Vec<_>>()
+    };
+
+    // More history than one read takes
+    write(killed(0, "Sontalak").repeat(20_000) + &line(1, "You have entered Western Wastes."));
+    let mut session = Session::open(dir.path().into()).unwrap();
+    session
+        .configure([("logdir".into(), "Logs".into())].into())
+        .unwrap();
+
+    // GINA moves the log into a subfolder, and EQ starts a new one.
+    fs::rename(&log, archive.join("eqlog_bill_green_1.txt")).unwrap();
+    assert!(new_kills(&mut session).is_empty());
+    write(line(2, "You have entered Kael Drakkel.") + &killed(2, "Derakor the Vindicator"));
+    assert_eq!(
+        new_kills(&mut session),
+        ["Derakor the Vindicator in Kael Drakkel"]
+    );
+    fs::rename(&log, archive.join("eqlog_bill_green_2.txt")).unwrap();
+    assert!(new_kills(&mut session).is_empty());
+    write(killed(2, "Statue of Rallos Zek") + &killed(3, "King Tormax"));
+    assert_eq!(
+        new_kills(&mut session),
+        [
+            "Statue of Rallos Zek in Kael Drakkel",
+            "King Tormax in Kael Drakkel"
+        ]
+    );
+
+    // Other tools remove the old lines from the log.
+    let rest = killed(3, "King Tormax") + &killed(3, "Avatar of War");
+    fs::write(&log, rest).unwrap();
+    assert_eq!(new_kills(&mut session), ["Avatar of War in Kael Drakkel"]);
+}
+
+#[test]
 fn migration_preserves_zero_and_old_player_records_and_never_writes_the_source() {
     let root = tempdir().unwrap();
     let path = root.path().join("state.json");

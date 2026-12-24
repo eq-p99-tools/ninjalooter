@@ -1,0 +1,2 @@
+fixes:
+  - "Drops, bids and attendance are no longer counted a second time when a tool such as GINA archives or trims your log during a raid."
