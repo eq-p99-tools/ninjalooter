@@ -1,0 +1,2 @@
+fixes:
+  - "Attendance no longer skips `/who` lines that start with `* GM *` or name the class after the title, such as `[60 Arch Mage (Magician)]`."

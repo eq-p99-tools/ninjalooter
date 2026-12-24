@@ -134,6 +134,37 @@ fn new_who_keeps_prior_snapshots_and_normalizes_titles() {
 }
 
 #[test]
+fn who_accepts_a_class_after_the_title_and_any_status_before_the_brackets() {
+    let mut e = engine(Mode::Attendance);
+    feed(&mut e, "Players on EverQuest:");
+    for line in [
+        "[60 Arch Mage (Magician)] Amy (Iksar) <Castle>",
+        "* GM * [60 Grandmaster] Bob (Iksar) <Castle>",
+        "AFK <LINKDEAD>[60 Arch Mage] Cat (Gnome) <Venerate>",
+        "* GM * AFK [60 Arch Mage (Magician)] Dan (Gnome) <Castle> LFG",
+        "<LINKDEAD>* GM *[ANONYMOUS] Eve",
+    ] {
+        feed(&mut e, line);
+    }
+    feed(&mut e, "There are 5 players in EverQuest.");
+    let players: Vec<_> = e.raid.ticks[0]
+        .players
+        .iter()
+        .map(|(name, p)| (name.as_str(), p.level, p.class.as_str(), p.guild.as_deref()))
+        .collect();
+    assert_eq!(
+        players,
+        [
+            ("Amy", 60, "Magician", Some("Castle")),
+            ("Bob", 60, "Monk", Some("Castle")),
+            ("Cat", 60, "Magician", Some("Venerate")),
+            ("Dan", 60, "Magician", Some("Castle")),
+            ("Eve", 0, "ANONYMOUS", None),
+        ]
+    );
+}
+
+#[test]
 fn population_uses_selected_roster_and_current_alliances_in_configured_order() {
     let mut e = engine(Mode::Live);
     who(&mut e);
