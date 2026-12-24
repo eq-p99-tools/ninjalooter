@@ -518,13 +518,18 @@ impl Session {
             return Ok(());
         };
         if batch.switched {
-            self.engine.reset_stream();
             let name = self
                 .tail
                 .current
                 .as_ref()
                 .map(|f| f.character.clone())
                 .unwrap_or_default();
+            if name == self.engine.settings.operator {
+                // The same character is still in the same zone.
+                self.engine.discard_partial_record();
+            } else {
+                self.engine.reset_stream();
+            }
             if let Some(file) = self
                 .tail
                 .current
