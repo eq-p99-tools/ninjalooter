@@ -2439,6 +2439,7 @@ name = "ninjalooter-runtime"
 version = "2.0.0-rc.11"
 dependencies = [
  "anyhow",
+ "encoding_rs",
  "jiff",
  "raid-core",
  "reqwest 0.12.28",

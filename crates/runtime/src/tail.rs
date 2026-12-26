@@ -1,5 +1,7 @@
 //! Track byte positions, never deduplicate by text. EQ often emits identical lines.
+//! Only in a log that starts over, look for the last line read before.
 use anyhow::{Context, Result};
+use raid_core::timestamp;
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -11,6 +13,7 @@ use std::{
 
 // EQ records are short. Bound a single record independently of the log file size.
 pub(crate) const MAX_LINE_BYTES: usize = 16 * 1024;
+const READ_LIMIT: u64 = 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct LogFile {
@@ -58,6 +61,22 @@ fn describe(path: PathBuf) -> Option<LogFile> {
         mtime,
     })
 }
+impl LogFile {
+    // Some archivers append a sequence number to the name when moving a log.
+    // Only recognize that suffix on a move of the file we were following.
+    fn moved_from(&self, old: &Self) -> bool {
+        self.character == old.character
+            && self.length == old.length
+            && self.mtime == old.mtime
+            && (self.server == old.server
+                || self
+                    .server
+                    .strip_prefix(&old.server)
+                    .and_then(|s| s.strip_prefix('_'))
+                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())))
+    }
+}
+
 pub fn files(root: &Path) -> Result<Vec<LogFile>> {
     let mut paths = vec![root.to_owned()];
     let mut result = vec![];
@@ -99,6 +118,8 @@ struct Cursor {
     anchor: Vec<u8>,
     partial: Vec<u8>,
     discarding: bool,
+    last_line: Option<String>,
+    rereading: bool,
 }
 
 #[derive(Default)]
@@ -109,16 +130,37 @@ pub struct Batch {
     pub(crate) gaps: Vec<usize>,
 }
 
+impl Batch {
+    fn last_line(&self) -> Option<&String> {
+        self.lines.iter().rfind(|line| timestamp(line).is_some())
+    }
+
+    /// Drop the lines up to the last one read before, or older than it.
+    /// Return whether there can be more of them.
+    fn drop_known(&mut self, last: &str) -> bool {
+        let time = timestamp(last);
+        let new = match self.lines.iter().rposition(|line| line == last) {
+            Some(known) => Some(known + 1),
+            None => self.lines.iter().position(|line| timestamp(line) >= time),
+        };
+        let known = new.unwrap_or(self.lines.len());
+        self.lines.drain(..known);
+        self.gaps.retain(|gap| *gap >= known);
+        self.gaps.iter_mut().for_each(|gap| *gap -= known);
+        new.is_none()
+    }
+}
+
 impl Tail {
     pub fn poll(&mut self, root: &Path, auto: bool, scan: bool) -> Result<Batch> {
         let mut batch = Batch::default();
         let current = self.current.as_ref().and_then(|f| describe(f.path.clone()));
-        let file = if scan || self.rescan || current.is_none() {
+        let missing = current.is_none();
+        let mut file = if scan || self.rescan || missing {
             let logs = files(root)?;
             let Some(newest) = logs.first() else {
                 batch.switched = self.current.take().is_some();
                 self.initialized = true;
-                self.known.clear();
                 return Ok(batch);
             };
             // Only the initial scan establishes the EOF baseline. A later
@@ -134,6 +176,13 @@ impl Tail {
                         },
                     );
                 }
+                let mut end = Cursor {
+                    offset: newest.length.saturating_sub(READ_LIMIT),
+                    ..Default::default()
+                };
+                let mut old = Batch::default();
+                end.read(newest, &mut old)?;
+                self.known.get_mut(&newest.path).unwrap().last_line = end.last_line;
             }
             self.rescan = false;
             match current {
@@ -153,6 +202,17 @@ impl Tail {
         } else {
             current.context("No active file")?
         };
+        if let Some(old) = &self.current {
+            if old.path == file.path {
+                // Preserve the original server for a numbered archive.
+                file.server.clone_from(&old.server);
+            } else if missing && file.moved_from(old) {
+                file.server.clone_from(&old.server);
+                if let Some(previous) = self.known.get(&old.path) {
+                    self.known.insert(file.path.clone(), previous.clone());
+                }
+            }
+        }
         batch.switched = self
             .current
             .as_ref()
@@ -161,6 +221,7 @@ impl Tail {
         if cursor.created != file.created {
             *cursor = Cursor {
                 created: file.created,
+                last_line: cursor.last_line.take(),
                 ..Default::default()
             };
         }
@@ -182,11 +243,16 @@ impl Cursor {
             self.offset = 0;
             batch.switched = true;
         }
+        // A trim may retain old lines, but even a replacement can contain more
+        // than one batch of new data. Never skip unread bytes to reach the end.
+        if self.offset == 0 {
+            self.rereading = self.last_line.is_some();
+        }
         input.seek(SeekFrom::Start(self.offset))?;
         let mut bytes = Vec::new();
         input
             .by_ref()
-            .take((file.length - self.offset).min(1024 * 1024))
+            .take((file.length - self.offset).min(READ_LIMIT))
             .read_to_end(&mut bytes)?;
         let offset = self.offset + bytes.len() as u64;
         self.anchor = read_anchor(&mut input, offset)?;
@@ -213,6 +279,12 @@ impl Cursor {
                 self.partial.clear();
                 self.discarding = false;
             }
+        }
+        if let Some(last) = self.last_line.as_deref().filter(|_| self.rereading) {
+            self.rereading = batch.drop_known(last);
+        }
+        if let Some(line) = batch.last_line() {
+            self.last_line = Some(line.clone());
         }
         Ok(())
     }

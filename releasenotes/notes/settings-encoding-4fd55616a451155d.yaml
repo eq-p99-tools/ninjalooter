@@ -1,0 +1,2 @@
+fixes:
+  - "NinjaLooter now starts with settings from version 1 that contain letters such as é or ü, for example in the name of the EverQuest folder."

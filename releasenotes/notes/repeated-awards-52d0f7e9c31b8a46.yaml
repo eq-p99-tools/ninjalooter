@@ -1,0 +1,2 @@
+fixes:
+  - "A full replay counts an award once when you posted it in two channels. Before, the winner was charged twice."

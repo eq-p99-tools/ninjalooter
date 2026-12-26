@@ -15,11 +15,13 @@ export function LogsPanel() {
   const logRef = useRef<HTMLDivElement>(null);
   const { snapshot, error, refresh } = useRecentLogs(client, level);
   const lines = snapshot?.lines ?? [];
+  const newest = lines.at(-1);
 
+  // A full log keeps its length: each new line pushes out the oldest one.
   useEffect(() => {
     if (!autoScroll || !logRef.current) return;
     logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [lines.length, autoScroll]);
+  }, [lines.length, newest?.timestamp, newest?.message, autoScroll]);
 
   const clearLogs = async () => {
     setClearBusy(true);

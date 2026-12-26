@@ -270,12 +270,96 @@ fn kill_timers_exclude_players_and_pets_and_track_zone_and_island() {
 }
 
 #[test]
+fn kill_timers_include_your_own_kills() {
+    let mut e = engine(Mode::Live);
+    who(&mut e);
+    for line in [
+        "You have slain a spider!",
+        "You have slain Bill!",
+        "You have slain Eye of Jim!",
+        "You have been slain by a spider!",
+    ] {
+        feed(&mut e, line);
+    }
+    assert_eq!(e.raid.kills.len(), 1);
+    assert_eq!(e.raid.kills[0].name, "a spider");
+}
+
+#[test]
+fn an_area_within_a_zone_is_not_a_new_zone() {
+    let mut e = engine(Mode::Live);
+    feed(&mut e, "You have entered The Arena.");
+    for area in [
+        "an Arena (PvP) area",
+        "an area where levitation effects do not function",
+    ] {
+        feed(&mut e, &format!("You have entered {area}."));
+        feed(&mut e, "a spider has been slain by Jim!");
+        let kill = e.raid.kills.last().unwrap();
+        assert_eq!(kill.zone.as_deref(), Some("The Arena"), "{area}");
+    }
+}
+
+#[test]
 fn award_only_replay_reconstructs_rot_without_fabricating_a_bid() {
     let mut e = engine(Mode::Full);
     feed(&mut e, "You say, '~Gratss ROT on [Copper Disc] (0 DKP)!'");
     assert!(e.raid.history[0].entries.is_empty());
     assert_eq!(e.raid.history[0].end, Some(e.raid.history[0].start));
     assert!(e.raid.pending.is_empty());
+}
+
+#[test]
+fn an_award_posted_in_two_channels_counts_once() {
+    let mut e = engine(Mode::Full);
+    let mut awards = |time: &str, channel: &str, text: &str| {
+        e.push_line(&format!(
+            "[Sun Aug 16 {time} 2020] You {channel}, '~{text}'"
+        ));
+        e.raid.history.len()
+    };
+    let opening = "[Copper Disc] ROLL 100 NOW!";
+    let jim = "Gratss Jim on [Copper Disc] with 70 / 100!";
+    awards("22:46:00", "auction", opening);
+    assert_eq!(awards("22:46:01", "auction", jim), 1);
+    assert_eq!(awards("22:46:09", "shout", jim), 1);
+    // A disc for somebody else, or at another price, is another award.
+    let bill = "Gratss Bill on [Copper Disc] with 70 / 100!";
+    assert_eq!(awards("22:46:09", "shout", bill), 2);
+    let bought = "Gratss Jim on [Copper Disc] (10 DKP)!";
+    assert_eq!(awards("22:46:09", "shout", bought), 3);
+    // So is a second one that was put up for rolls, or one that follows later.
+    awards("22:46:20", "auction", opening);
+    assert_eq!(awards("22:46:21", "auction", jim), 4);
+    assert_eq!(awards("22:47:21", "auction", jim), 5);
+}
+
+#[test]
+fn replay_keeps_distinct_awards_for_the_same_item_and_number() {
+    let mut e = engine(Mode::Full);
+    for message in [
+        "You auction, '~Gratss Jim on [Copper Disc] with 70 / 100!'",
+        "You shout, '~Gratss Jim on [Copper Disc] with 70 / 200!'",
+        "You auction, '~Gratss Jim on [Copper Disc] (70 DKP)!'",
+        "You shout, '~Gratss Jim on [Copper Disc] (70 DKP)!'",
+    ] {
+        feed(&mut e, message);
+    }
+    assert_eq!(e.raid.history.len(), 3);
+    assert!(matches!(e.raid.history[2].kind, AuctionKind::Dkp { .. }));
+    assert_eq!(e.raid.history[2].highest(), [("Jim", 70)]);
+}
+
+#[test]
+fn replay_does_not_merge_two_posts_in_one_channel_or_by_different_speakers() {
+    let mut e = engine(Mode::Full);
+    for source in ["You auction", "You auction", "Bill shouts"] {
+        feed(
+            &mut e,
+            &format!("{source}, '~Gratss Jim on [Copper Disc] (10 DKP)!'"),
+        );
+    }
+    assert_eq!(e.raid.history.len(), 3);
 }
 
 #[test]

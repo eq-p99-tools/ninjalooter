@@ -218,6 +218,8 @@ pub struct Engine {
     last_tick: Option<DateTime>,
     who: Option<Roster>,
     roller: Option<String>,
+    // Replay-only evidence, never reconstructed from the saved auction history.
+    recent_awards: HashMap<(String, String), (DateTime, HashSet<String>)>,
 }
 
 impl Engine {
@@ -239,6 +241,7 @@ impl Engine {
             last_tick: None,
             who: None,
             roller: None,
+            recent_awards: HashMap::new(),
         }
     }
 
