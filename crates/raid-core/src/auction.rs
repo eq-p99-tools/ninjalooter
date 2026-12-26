@@ -257,7 +257,7 @@ impl Engine {
 
     /// Full replay recognizes the operator's announcements, even in a partial log.
     pub(crate) fn announcement(&mut self, time: DateTime, body: &str) -> bool {
-        let Some((_, text)) = body.split_once(", '") else {
+        let Some((source, text)) = body.split_once(", '") else {
             return false;
         };
         if let Some(m) = AWARD.captures(text) {
@@ -289,6 +289,32 @@ impl Engine {
                     },
                 }
             };
+            let winners: Vec<_> =
+                if &m[1] != "ROT" && (amount > 0 || matches!(kind, AuctionKind::Random { .. })) {
+                    m[1].split(", ")
+                        .map(|name| (name.to_owned(), amount))
+                        .collect()
+                } else {
+                    vec![]
+                };
+            // Only a different channel can echo the same speaker's exact award.
+            // Matching the announcement preserves DKP vs roll and the roll target.
+            if let Some((speaker, channel)) = source.split_once(' ') {
+                let cooldown = i64::from(self.settings.drop_cooldown_secs);
+                self.recent_awards.retain(|_, (end, _)| {
+                    (0..cooldown).contains(&time.duration_since(*end).as_secs())
+                });
+                let key = (speaker.to_owned(), m[0].to_owned());
+                if active.is_none() {
+                    if let Some((_, channels)) = self.recent_awards.get_mut(&key) {
+                        if channels.insert(channel.to_owned()) {
+                            return true;
+                        }
+                    }
+                }
+                self.recent_awards
+                    .insert(key, (time, [channel.to_owned()].into()));
+            }
             // The award is authoritative even if an undo produced no chat line.
             // An award-only import must not reserve a live roll target.
             if active.is_none() {
@@ -307,13 +333,7 @@ impl Engine {
             let auction = self.raid.history.last_mut().expect("just closed auction");
             auction.kind = kind;
             // An operator may have disqualified the high bidder or corrected a price.
-            auction.entries.clear();
-            if &m[1] != "ROT" && (amount > 0 || matches!(auction.kind, AuctionKind::Random { .. }))
-            {
-                auction
-                    .entries
-                    .extend(m[1].split(", ").map(|name| (name.to_owned(), amount)));
-            }
+            auction.entries = winners;
             return true;
         }
 

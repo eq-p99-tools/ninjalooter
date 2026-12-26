@@ -1,5 +1,6 @@
 use crate::storage::{atomic, read_limited};
 use anyhow::{ensure, Context, Result};
+use encoding_rs::WINDOWS_1252;
 use raid_core::{Channel, Item, Settings};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -82,6 +83,19 @@ fn key(section: &str, k: &str) -> String {
         format!("{section}.{k}")
     }
 }
+// Version 1 saved its settings in the Windows encoding.
+fn decode(bytes: &[u8]) -> Result<String> {
+    // Even BOM-less UTF-16 can pass the UTF-8 check when the text is ASCII.
+    ensure!(
+        !bytes.contains(&0),
+        "Invalid text encoding in ninjalooter.ini"
+    );
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return Ok(text.to_owned());
+    }
+    let (text, _) = WINDOWS_1252.decode_without_bom_handling(bytes);
+    Ok(text.into_owned())
+}
 fn parse(raw: &str) -> Options {
     let mut section = String::from("default");
     let mut out = Options::new();
@@ -112,19 +126,19 @@ pub struct Config {
     pub alliances: Vec<Alliance>,
     pub settings: Settings,
     pub targets: Vec<u32>,
-    raw: String,
+    // Compare the exact bytes on save, even if an editor only changed the encoding.
+    raw: Vec<u8>,
 }
 impl Config {
     pub fn open(root: &Path) -> Result<Self> {
         let path = root.join("ninjalooter.ini");
         let raw = if path.try_exists()? {
-            String::from_utf8(read_limited(&path, MAX_INI_BYTES)?)
-                .context("Invalid text encoding in ninjalooter.ini")?
+            read_limited(&path, MAX_INI_BYTES)?
         } else {
-            String::new()
+            Vec::new()
         };
         let mut options = schema::defaults();
-        let file = parse(&raw);
+        let file = parse(&decode(&raw)?);
         for (key, value) in &file {
             if options.contains_key(key) {
                 options.insert(key.clone(), value.clone());
@@ -155,7 +169,7 @@ impl Config {
         Ok(cfg)
     }
 
-    fn build(raw: String, mut options: Options) -> Result<Self> {
+    fn build(raw: Vec<u8>, mut options: Options) -> Result<Self> {
         let alliances = alliances(&options["alliances"], &options["extra_alliances"]);
         if !alliances
             .iter()
@@ -260,12 +274,12 @@ impl Config {
                 );
             }
             ensure!(
-                read_limited(&path, MAX_INI_BYTES)? == self.raw.as_bytes(),
+                read_limited(&path, MAX_INI_BYTES)? == self.raw,
                 "Settings changed on disk. Restart before saving."
             );
         }
-        let mut expected = parse(&self.raw);
-        let mut raw = self.raw.clone();
+        let mut raw = decode(&self.raw)?;
+        let mut expected = parse(&raw);
         for (k, v) in std::mem::take(&mut updates) {
             let (section, field) = k.split_once('.').unwrap_or(("default", &k));
             let mut lines: Vec<_> = raw.lines().map(str::to_owned).collect();
@@ -322,10 +336,10 @@ impl Config {
             "Cannot safely save settings. Check ninjalooter.ini for duplicate keys or sections."
         );
         if !self.raw.is_empty() && (!startup || !backup.try_exists()?) {
-            atomic(&backup, self.raw.as_bytes())?;
+            atomic(&backup, &self.raw)?;
         }
         atomic(&path, raw.as_bytes())?;
-        cfg.raw = raw;
+        cfg.raw = raw.into_bytes();
         Ok(cfg)
     }
 }

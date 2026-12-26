@@ -73,7 +73,7 @@ The example reads the file once, uses default settings and writes a diagnostic J
 | [Issue 9](https://github.com/eq-p99-tools/ninjalooter/issues/9), [issue 10](https://github.com/eq-p99-tools/ninjalooter/issues/10), `d63a44e` | Rust retains three simultaneous auctions and uses civil timestamps. The UI sorts on start time so countdowns reaching zero do not change order. |
 | `0e2f0b4` | One reader tails the current log. The runtime coalesces saves and the UI keys rows by ID. No disk writes occur inside the engine. |
 
-Rust uses elapsed **log time** for the drop cooldown so old logs replay consistently. Only a completed /who with an opening header creates a snapshot. A raid tick must precede or coincide with that snapshot by at most three seconds. Population roll text uses the same adjusted counts as the preview. The Python UI currently recomputes the text without its half and zero overrides.
+Rust uses elapsed **log time** for the drop cooldown so old logs replay consistently. A full replay counts an award once when the same speaker posts the same award in different channels within that cooldown. Repeating it in the same channel or reopening the auction can award another copy. Only a completed /who with an opening header creates a snapshot. A raid tick must precede or coincide with that snapshot by at most three seconds. Population roll text uses the same adjusted counts as the preview. The Python UI currently recomputes the text without its half and zero overrides.
 
 ### How to interpret passing tests
 

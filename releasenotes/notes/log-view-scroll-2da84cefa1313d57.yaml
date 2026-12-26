@@ -1,0 +1,2 @@
+fixes:
+  - "The **Logs** tab keeps scrolling to new lines when more than 5,000 have been logged."

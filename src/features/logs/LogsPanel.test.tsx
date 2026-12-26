@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, cleanup } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppProviders } from "../../app/AppProviders";
 import { THEME_OPTIONS } from "../../app/theme";
@@ -10,6 +10,7 @@ afterEach(() => {
   cleanup();
   clearMocks();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it("uses the system palette and supports every named proxy theme", () => {
@@ -67,4 +68,33 @@ it("reveals buffered debug lines, changes wrapping and clears history", async ()
   fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   await waitFor(() => expect(screen.getByRole("log").textContent).toBe("No log lines yet."));
   expect(client.clearLogs).toHaveBeenCalledOnce();
+});
+
+it("follows new lines in a full log and stays put without any", async () => {
+  vi.useFakeTimers();
+  let first = 1;
+  const client = {
+    // Full at two lines: a new line pushes out the oldest.
+    getRecentLogs: vi.fn(async () => ({
+      lines: [first, first + 1].map((n) => ({
+        timestamp: "12:00:0" + n, level: "INFO", target: "raid", message: "line " + n,
+      })),
+      file_path: null,
+    })),
+    clearLogs: vi.fn(async () => {}),
+  };
+  const poll = () => act(() => vi.advanceTimersByTimeAsync(1500));
+  render(<AppProviders client={client}><LogsPanel /></AppProviders>);
+  await poll();
+  const log = screen.getByRole("log");
+  Object.defineProperty(log, "scrollHeight", { value: 500 });
+
+  first = 2;
+  await poll();
+  expect(screen.getByText("line 3")).toBeTruthy();
+  expect(log.scrollTop).toBe(500);
+
+  log.scrollTop = 100;
+  await poll();
+  expect(log.scrollTop).toBe(100);
 });

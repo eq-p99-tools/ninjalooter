@@ -22,7 +22,10 @@ pattern!(
     r"(?i)^(.+?) (?:-> \w+: |tells you, ')(.*creditt.*?)'?$"
 );
 pattern!(GRATSS, r"(?i)^(\w+) .*?(?:, '|: )(.*gratss.*?)'?$");
-pattern!(KILL, r"^(.+?) has been slain by .+!$");
+pattern!(
+    KILL,
+    r"^(?:(.+?) has been slain by .+|You have slain (.+))!$"
+);
 pattern!(DIE, r"^\*\*A Magic Die is rolled by (\w+)\.$");
 pattern!(
     RESULT,
@@ -102,10 +105,13 @@ impl Engine {
             if let Some(zone) = body
                 .strip_prefix("You have entered ")
                 .and_then(|s| s.strip_suffix('.'))
+                // "an Arena (PvP) area" and the like are places within the zone.
+                .filter(|place| !place.starts_with("an "))
             {
                 self.raid.zone = Some(zone.into());
             } else if let Some(kill) = KILL.captures(body) {
-                self.record_kill(time, &kill[1]);
+                let (_, [victim]) = kill.extract();
+                self.record_kill(time, victim);
             } else if let Some(m) = DIE.captures(body) {
                 self.roller = Some(m[1].to_owned());
             } else if let Some(m) = RESULT.captures(body) {

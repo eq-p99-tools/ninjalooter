@@ -492,6 +492,12 @@ impl Session {
         {
             return Ok(());
         }
+        let same_stream = self
+            .tail
+            .current
+            .as_ref()
+            .zip(read.tail.current.as_ref())
+            .is_some_and(|(old, new)| old.character == new.character && old.server == new.server);
         self.tail = read.tail;
         let msg = match &result {
             Err(e) => format!("{e:#}"),
@@ -518,13 +524,18 @@ impl Session {
             return Ok(());
         };
         if batch.switched {
-            self.engine.reset_stream();
             let name = self
                 .tail
                 .current
                 .as_ref()
                 .map(|f| f.character.clone())
                 .unwrap_or_default();
+            if same_stream {
+                // A moved or trimmed log retains the zone only on the same server.
+                self.engine.discard_partial_record();
+            } else {
+                self.engine.reset_stream();
+            }
             if let Some(file) = self
                 .tail
                 .current
