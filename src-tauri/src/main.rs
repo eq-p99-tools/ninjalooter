@@ -652,7 +652,7 @@ fn monitor(app: AppHandle, d: Desktop) {
                         .body(&alert.message)
                         .show();
                 }
-                if let Err(e) = audio::play(&mut sink, &cfg, &root, &alert, audio::open) {
+                if let Err(e) = audio::play(&mut sink, &cfg, &root, &alert) {
                     d.lock().log("WARN", format!("Alert audio failed: {e}"));
                 }
             }

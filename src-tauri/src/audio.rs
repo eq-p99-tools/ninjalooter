@@ -1,8 +1,10 @@
-//! A single output stream for the lifetime of the monitor, shared by all cues.
-use anyhow::Result;
+//! Share one stream across cues until the default output changes or the stream fails.
+use anyhow::{Context, Result};
 use ninjalooter_runtime::{config::Config, session::Alert};
 use rodio::{
-    cpal::traits::HostTrait, mixer::Mixer, DeviceSinkBuilder, DeviceTrait, MixerDeviceSink,
+    cpal::{self, traits::HostTrait, DeviceId},
+    mixer::Mixer,
+    DeviceSinkBuilder, DeviceTrait, MixerDeviceSink,
 };
 use std::{
     io::Cursor,
@@ -30,51 +32,88 @@ fn audio(alert: &Alert, path: &str, root: &Path) -> Result<Vec<u8>> {
 }
 
 pub struct Output<D> {
+    device_id: Option<DeviceId>,
     // Own the OS stream for as long as we feed this mixer.
     _stream: D,
     mixer: Mixer,
     failed: Arc<AtomicBool>,
 }
 
-pub fn open() -> Result<Output<MixerDeviceSink>> {
-    // Install our error callback on *every* device, including a non-default
-    // fallback. Each stream gets a fresh flag so late errors cannot close its successor.
-    let connect = |builder: DeviceSinkBuilder| {
-        let failed = Arc::new(AtomicBool::new(false));
-        let flag = failed.clone();
-        let stream = builder
-            .with_error_callback(move |_| flag.store(true, Ordering::Release))
-            .open_sink_or_fallback()?;
-        Ok(Output {
-            mixer: stream.mixer().clone(),
-            _stream: stream,
-            failed,
-        })
-    };
-    let error = match DeviceSinkBuilder::from_default_device().and_then(connect) {
+fn connect(device: cpal::Device) -> Result<Output<MixerDeviceSink>> {
+    // Record the actual endpoint, including when we had to use a fallback.
+    let device_id = device.id().ok();
+    // Each stream gets a fresh flag so late errors cannot close its successor.
+    let failed = Arc::new(AtomicBool::new(false));
+    let flag = failed.clone();
+    let stream = DeviceSinkBuilder::from_device(device)?
+        .with_error_callback(move |_| flag.store(true, Ordering::Release))
+        .open_sink_or_fallback()?;
+    Ok(Output {
+        device_id,
+        mixer: stream.mixer().clone(),
+        _stream: stream,
+        failed,
+    })
+}
+
+fn open() -> Result<Output<MixerDeviceSink>> {
+    let host = cpal::default_host();
+    let error = match host
+        .default_output_device()
+        .context("No default audio output")
+        .and_then(connect)
+    {
         Ok(output) => return Ok(output),
         Err(error) => error,
     };
-    for device in rodio::cpal::default_host().output_devices()? {
+    for device in host.output_devices()? {
         if device
             .description()
             .is_ok_and(|desc| desc.driver() == Some("null"))
         {
             continue;
         }
-        if let Ok(output) = DeviceSinkBuilder::from_device(device).and_then(connect) {
+        if let Ok(output) = connect(device) {
             return Ok(output);
         }
     }
-    Err(error.into())
+    Err(error)
 }
 
-pub fn play<D>(
+fn refresh(output: &mut Output<MixerDeviceSink>) {
+    if let Some(device) = cpal::default_host().default_output_device() {
+        output.follow_default(device.id().ok(), || connect(device));
+    }
+}
+
+impl<D> Output<D> {
+    fn follow_default(&mut self, id: Option<DeviceId>, connect: impl FnOnce() -> Result<Self>) {
+        // A Windows default change need not invalidate the old stream. Keep it
+        // working if the new endpoint isn't ready, and retry on the next cue.
+        if id.is_some() && id != self.device_id {
+            if let Ok(next) = connect() {
+                *self = next;
+            }
+        }
+    }
+}
+
+pub fn play(
+    output: &mut Option<Output<MixerDeviceSink>>,
+    cfg: &Config,
+    root: &Path,
+    alert: &Alert,
+) -> Result<()> {
+    play_with(output, cfg, root, alert, open, refresh)
+}
+
+fn play_with<D>(
     output: &mut Option<Output<D>>,
     cfg: &Config,
     root: &Path,
     alert: &Alert,
     open: impl FnOnce() -> Result<Output<D>>,
+    refresh: impl FnOnce(&mut Output<D>),
 ) -> Result<()> {
     if alert.kind.is_empty() || !cfg.enabled("alerts.audio_enabled") {
         return Ok(());
@@ -89,7 +128,10 @@ pub fn play<D>(
         *output = None;
     }
     let device = match output {
-        Some(existing) => existing,
+        Some(existing) => {
+            refresh(existing);
+            existing
+        }
         None => output.insert(open()?),
     };
     rodio::play(&device.mixer, Cursor::new(bytes))?.detach();
@@ -108,6 +150,7 @@ mod tests {
     fn memory_output() -> Result<Output<rodio::mixer::MixerSource>> {
         let (mixer, source) = rodio::mixer::mixer(1.try_into().unwrap(), 44100.try_into().unwrap());
         Ok(Output {
+            device_id: None,
             mixer,
             _stream: source,
             failed: Arc::default(),
@@ -130,7 +173,14 @@ mod tests {
             let mut s = desktop.lock();
             let monitoring = s.alerts.pop().unwrap();
             assert!(monitoring.kind.is_empty());
-            play(&mut output, &s.config, root, &monitoring, memory_output)?;
+            play_with(
+                &mut output,
+                &s.config,
+                root,
+                &monitoring,
+                memory_output,
+                |_| {},
+            )?;
             assert!(output.is_none());
         }
         for line in [
@@ -170,7 +220,7 @@ mod tests {
                     .join(filename),
             )?;
             assert_eq!(audio(alert, "", root)?, reference, "{kind}");
-            play(&mut output, &s.config, root, alert, memory_output)?;
+            play_with(&mut output, &s.config, root, alert, memory_output, |_| {})?;
             let samples = output
                 .as_mut()
                 .unwrap()
@@ -215,23 +265,77 @@ mod tests {
     }
 
     #[test]
-    fn repeated_cues_release_finished_sources_and_replace_only_failed_devices() -> Result<()> {
+    fn next_cue_follows_a_new_default_even_when_the_old_device_still_works() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (cfg, alert) = custom(dir.path(), false)?;
+        let id = |name: &str| DeviceId(cpal::default_host().id(), name.into());
+        let mut speakers = memory_output()?;
+        speakers.device_id = Some(id("speakers"));
+        let mut output = Some(speakers);
+        let mut attempts = 0;
+        for (default, ready, expected, total) in [
+            (Some("speakers"), true, "speakers", 0),
+            (None, true, "speakers", 0),
+            (Some("headset"), false, "speakers", 1),
+            (Some("headset"), true, "headset", 2),
+            (Some("headset"), true, "headset", 2),
+            (Some("speakers"), true, "speakers", 3),
+        ] {
+            play_with(
+                &mut output,
+                &cfg,
+                dir.path(),
+                &alert,
+                || panic!("unexpected cold start"),
+                |current| {
+                    current.follow_default(default.map(id), || {
+                        attempts += 1;
+                        anyhow::ensure!(ready, "endpoint still starting");
+                        let mut next = memory_output()?;
+                        next.device_id = default.map(id);
+                        Ok(next)
+                    });
+                },
+            )?;
+            let current = output.as_mut().unwrap();
+            assert_eq!(current.device_id, Some(id(expected)));
+            assert_eq!(attempts, total);
+            let audible = current
+                ._stream
+                .by_ref()
+                .take(1024)
+                .filter(|x| *x > 0.1)
+                .count();
+            assert!(audible > 0, "no cue on {expected}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_cues_release_finished_sources_and_recover_from_device_failure() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path();
         let (mut cfg, alert) = custom(root, false)?;
         let mut output = None;
         cfg.options
             .insert("alerts.audio_enabled".into(), "false".into());
-        play(&mut output, &cfg, root, &alert, memory_output)?;
+        play_with(&mut output, &cfg, root, &alert, memory_output, |_| {})?;
         assert!(output.is_none());
         cfg.options
             .insert("alerts.audio_enabled".into(), "true".into());
         let mut opened = 0;
         for _ in 0..10_000 {
-            play(&mut output, &cfg, root, &alert, || {
-                opened += 1;
-                memory_output()
-            })?;
+            play_with(
+                &mut output,
+                &cfg,
+                root,
+                &alert,
+                || {
+                    opened += 1;
+                    memory_output()
+                },
+                |_| {},
+            )?;
             let source = &mut output.as_mut().unwrap()._stream;
             let samples = source
                 .by_ref()
@@ -246,23 +350,35 @@ mod tests {
         let old = output.as_ref().unwrap();
         let old_flag = old.failed.clone();
         old_flag.store(true, Ordering::Release);
-        let err = play(&mut output, &cfg, root, &alert, || {
-            assert_eq!(Arc::strong_count(&old_flag), 1, "old output still held");
-            anyhow::bail!("unplugged")
-        });
+        let err = play_with(
+            &mut output,
+            &cfg,
+            root,
+            &alert,
+            || {
+                assert_eq!(Arc::strong_count(&old_flag), 1, "old output still held");
+                anyhow::bail!("unplugged")
+            },
+            |_| {},
+        );
         assert!(err.is_err() && output.is_none());
-        play(&mut output, &cfg, root, &alert, memory_output)?;
+        play_with(&mut output, &cfg, root, &alert, memory_output, |_| {})?;
         old_flag.store(true, Ordering::Release);
-        play(&mut output, &cfg, root, &alert, || {
-            panic!("stale failure reopened the new output")
-        })?;
+        play_with(
+            &mut output,
+            &cfg,
+            root,
+            &alert,
+            || panic!("stale failure reopened the new output"),
+            |_| {},
+        )?;
         let mix = &mut output.as_mut().unwrap()._stream;
         assert!(
             mix.by_ref().take(1024).any(|x| x > 0.2),
             "overlapping cues did not mix"
         );
         fs::remove_file(root.join("custom.wav"))?;
-        assert!(play(&mut output, &cfg, root, &alert, memory_output).is_err());
+        assert!(play_with(&mut output, &cfg, root, &alert, memory_output, |_| {}).is_err());
         Ok(())
     }
 
@@ -274,10 +390,17 @@ mod tests {
         let mut output = None;
         let mut opened = 0;
         for _ in 0..100 {
-            play(&mut output, &cfg, dir.path(), &alert, || {
-                opened += 1;
-                open()
-            })?;
+            play_with(
+                &mut output,
+                &cfg,
+                dir.path(),
+                &alert,
+                || {
+                    opened += 1;
+                    open()
+                },
+                refresh,
+            )?;
             std::thread::sleep(Duration::from_millis(3));
         }
         let device = output.unwrap();
