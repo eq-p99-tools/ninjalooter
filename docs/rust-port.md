@@ -34,7 +34,9 @@ Qt runs its real widgets offscreen, with clipboard, tray, audio and release fetc
 
 ## Audio checks
 
-`cargo test -p ninjalooter audio::` feeds a drop and a raid tick through the log monitor, advances the auction and reminder clocks, and checks the four expected recordings through a Rodio mixer. The stress test plays 10,000 short custom WAV cues into one in-memory output, then simulates a device failure, a failed reconnect and recovery. These checks need no audio hardware.
+`cargo test -p ninjalooter audio::` feeds a drop and a raid tick through the log monitor, advances the auction and reminder clocks, and checks the four expected recordings through a Rodio mixer. The stress test plays 10,000 short custom WAV cues into one in-memory output, then simulates a device failure, a failed reconnect and recovery. A separate test switches the default between two working outputs and checks that a failed switch is retried on the next cue. These checks need no audio hardware.
+
+To check routing on Windows, trigger an alert on speakers. Leave them connected, change the default output to a headset and trigger another alert without restarting the monitor. Confirm the second alert plays on the headset. Switch back and repeat.
 
 On a machine with speakers or headphones, run `cargo test -p ninjalooter audio::tests::silent_device_smoke -- --ignored --exact`. It sends 100 silent cues through the system output, checks for a single successful open and waits for playback to drain. This does not measure audible volume or verify the physical speakers.
 

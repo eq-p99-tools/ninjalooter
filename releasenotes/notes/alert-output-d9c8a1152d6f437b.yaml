@@ -1,0 +1,2 @@
+fixes:
+  - "After you change the default sound output in Windows, the next audio alert plays on the new device without restarting NinjaLooter."
