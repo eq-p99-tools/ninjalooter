@@ -1,6 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+#[cfg(all(test, windows, feature = "custom-protocol"))]
+mod detail_stress;
+mod details;
 mod exit_dialog;
 mod replay_bounds;
 
@@ -42,6 +45,7 @@ struct Desktop {
     writer: Arc<Mutex<()>>,
     // Only covers the log read and application of that batch, never UI or audio.
     reader: Arc<Mutex<()>>,
+    details: Arc<details::Details>,
     exit_dialog: Arc<Mutex<exit_dialog::ExitDialog>>,
     closed: Arc<AtomicBool>,
 }
@@ -56,6 +60,7 @@ impl Desktop {
             update_pipe: Default::default(),
             writer: Default::default(),
             reader: Default::default(),
+            details: Default::default(),
             exit_dialog: Default::default(),
             closed: Default::default(),
         }
@@ -383,25 +388,28 @@ async fn open_detail(
             out
         });
         let label = format!("detail-{kind}-{key}");
-        if let Some(existing) = app.get_webview_window(&label) {
-            existing.show()?;
-            existing.unminimize()?;
-            existing.set_focus()?;
-            return Ok(());
-        }
-        let main = app
-            .get_webview_window("main")
-            .context("Missing main window")?;
-        tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
-            .parent(&main)?
-            .title(title)
-            .inner_size(width, height)
-            .always_on_top(top)
-            .build()?;
-        Ok(())
+        d.details.open(&app, || {
+            if let Some(existing) = app.get_webview_window(&label) {
+                existing.show()?;
+                existing.unminimize()?;
+                existing.set_focus()?;
+                return Ok(());
+            }
+            let main = app
+                .get_webview_window("main")
+                .context("Missing main window")?;
+            tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
+                .parent(&main)?
+                .title(title)
+                .inner_size(width, height)
+                .always_on_top(top)
+                .build()?;
+            Ok(())
+        })
     })
     .await
 }
+
 #[tauri::command]
 async fn history(state: State<'_, Desktop>) -> Reply<releases::History> {
     background(state, |_| releases::fetch()).await
@@ -476,7 +484,7 @@ fn install_verified(d: &Desktop, tag: String) -> Result<String> {
 }
 fn focus(app: &AppHandle) {
     for (label, window) in app.webview_windows() {
-        if label.starts_with("detail-") {
+        if label.starts_with("detail-") && !app.state::<Desktop>().details.retiring(&label) {
             let _ = window.show();
         }
     }
@@ -683,6 +691,61 @@ fn startup_failed(error: impl std::fmt::Display) -> ! {
     std::process::exit(1)
 }
 
+fn window_event(w: &tauri::Window, event: &tauri::WindowEvent) {
+    if w.label().starts_with("detail-") {
+        w.state::<Desktop>().details.event(w, event);
+        return;
+    }
+    if w.label() != "main" {
+        return;
+    }
+    if matches!(event, tauri::WindowEvent::Destroyed) {
+        for (label, child) in w.app_handle().webview_windows() {
+            if label.starts_with("detail-") {
+                let _ = child.destroy();
+            }
+        }
+    }
+    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        let d = w.state::<Desktop>();
+        if !d.details.request_quit() {
+            api.prevent_close();
+            return;
+        }
+        let approved = d.exit_dialog.lock().unwrap().take_approval();
+        let result = d.try_exit(|| {
+            if approved {
+                return true;
+            }
+            if exit_dialog::show(w, &d, None) {
+                // Cancel the OS close until the user answers in the webview.
+                return false;
+            }
+            rfd::MessageDialog::new()
+                .set_parent(w)
+                .set_title("Confirm Exit")
+                .set_description("Do you really want to close this application?")
+                .set_buttons(rfd::MessageButtons::OkCancel)
+                .show()
+                == rfd::MessageDialogResult::Ok
+        });
+        if !matches!(result, Ok(true)) {
+            d.details.cancel_quit();
+            api.prevent_close();
+        }
+        if let Err(e) = result {
+            if exit_dialog::show(w, &d, Some(format!("{e:#}"))) {
+                return;
+            }
+            rfd::MessageDialog::new()
+                .set_parent(w)
+                .set_title("Could not save raid")
+                .set_description(format!("{e:#}"))
+                .show();
+        };
+    }
+}
+
 fn main() {
     #[cfg(windows)]
     if std::env::args_os()
@@ -723,54 +786,12 @@ fn main() {
             thread::spawn(move || monitor(handle, d));
             Ok(())
         })
-        .on_window_event(|w, event| {
-            if w.label() != "main" {
-                return;
-            }
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                for (label, child) in w.app_handle().webview_windows() {
-                    if label.starts_with("detail-") {
-                        let _ = child.destroy();
-                    }
-                }
-            }
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                let d = w.state::<Desktop>();
-                let approved = d.exit_dialog.lock().unwrap().take_approval();
-                let result = d.try_exit(|| {
-                    if approved {
-                        return true;
-                    }
-                    if exit_dialog::show(w, &d, None) {
-                        // Cancel the OS close until the user answers in the webview.
-                        return false;
-                    }
-                    rfd::MessageDialog::new()
-                        .set_parent(w)
-                        .set_title("Confirm Exit")
-                        .set_description("Do you really want to close this application?")
-                        .set_buttons(rfd::MessageButtons::OkCancel)
-                        .show()
-                        == rfd::MessageDialogResult::Ok
-                });
-                if !matches!(result, Ok(true)) {
-                    api.prevent_close();
-                }
-                if let Err(e) = result {
-                    if exit_dialog::show(w, &d, Some(format!("{e:#}"))) {
-                        return;
-                    }
-                    rfd::MessageDialog::new()
-                        .set_parent(w)
-                        .set_title("Could not save raid")
-                        .set_description(format!("{e:#}"))
-                        .show();
-                };
-            }
-        })
+        .on_window_event(window_event)
         .invoke_handler(tauri::generate_handler![
             snapshot,
             open_detail,
+            details::register_attendance_close,
+            details::close_attendance,
             open_release_link,
             replay_bounds::replay_bounds,
             get_recent_logs,

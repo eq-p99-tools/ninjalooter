@@ -9,7 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { emit, TauriEvent } from "@tauri-apps/api/event";
+import type { Channel } from "@tauri-apps/api/core";
 import { clearMocks, mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { type ReactNode, useState } from "react";
 import { Attendance, AttendanceDetail } from "./Attendance";
@@ -438,21 +438,37 @@ it("cancels a scan and leaves the editor available for another attempt", async (
 it("retains an edited name on a failed close and closes only after a successful retry", async () => {
   mockWindows("detail-attendance-61");
   const { commands, action } = mount(<AttendanceDetail id="a" />);
+  const { channel } = commands.mock.calls.find(
+    ([cmd]) => cmd === "register_attendance_close",
+  )![1] as { channel: Channel<null> };
+  commands.mockClear();
   action.mockResolvedValueOnce(false);
   const name = input("Tick name");
   fireEvent.change(name, { target: { value: "Sky record" } });
   await act(async () => {
-    await emit(TauriEvent.WINDOW_CLOSE_REQUESTED);
+    await channel.onmessage(null);
   });
   expect(action).toHaveBeenCalledWith("name", { id: "a", name: "Sky record" });
   expect(commands).not.toHaveBeenCalled();
   expect(name.value).toBe("Sky record");
   await act(async () => {
-    await emit(TauriEvent.WINDOW_CLOSE_REQUESTED);
+    await channel.onmessage(null);
   });
-  expect(commands).toHaveBeenCalledExactlyOnceWith("plugin:window|destroy", {
-    label: "detail-attendance-61",
+  expect(commands.mock.calls.map(([cmd]) => cmd)).toEqual(["close_attendance"]);
+});
+it("closes a missing attendance record without trying to save it", async () => {
+  mockWindows("detail-attendance-61");
+  const { commands, action } = mount(<AttendanceDetail id="a" />, []);
+  const { channel } = commands.mock.calls.find(
+    ([cmd]) => cmd === "register_attendance_close",
+  )![1] as { channel: Channel<null> };
+  commands.mockClear();
+  await act(async () => {
+    await channel.onmessage(null);
+    await channel.onmessage(null);
   });
+  expect(action).not.toHaveBeenCalled();
+  expect(commands.mock.calls.map(([cmd]) => cmd)).toEqual(["close_attendance"]);
 });
 it("discards late ranges after changing log files and rejects reversed intervals", async () => {
   const close = vi.fn();
