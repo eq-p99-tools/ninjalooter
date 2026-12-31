@@ -32,6 +32,21 @@ Raid comparisons retain entry order, roster order, winners, messages and log tim
 
 Qt runs its real widgets offscreen, with clipboard, tray, audio and release fetches isolated. Chromium renders the app from Rust snapshots with a simulated Tauri bridge. It checks the commands emitted by clicks against the actions exercised on the runtime. The suite aligns row selections for screenshots and compares table content, dimensions, visible rows, controls and theme on the seven shared tabs and four detail views. It allows the Rust status bar, compact timestamps, default attendance selections, extra columns and population ranges. Raid Groups remains excluded. The apps render their own diagnostic logs and the same synthetic release note. A passing run still leaves native dialogs, real clipboard and tray integration, operating-system scheduling and other display scales to desktop testing.
 
+## Detail windows on Windows
+
+Closing a bid, attendance or ignored-items window hides it and queues its removal. Attendance first saves the edited name and stays open if that fails. The next detail window waits for the previous removal to finish. This avoids dropping a webview while another is being created, the suspected freeze in [Tauri issue 16609](https://github.com/tauri-apps/tauri/issues/16609).
+
+On an interactive Windows desktop with WebView2 and the frontend dependencies installed, run the following from the repository root. Use a separate test process so the watchdog can fail the run even if the UI thread hangs.
+
+```powershell
+pnpm build
+cargo test --locked -p ninjalooter --features custom-protocol detail_stress::rapid_detail_windows -- --ignored --exact --nocapture
+```
+
+The [desktop test](../src-tauri/src/detail_stress.rs) uses a temporary home and the synthetic raid fixture. It first closes a window during a simulated failed creation and checks that it hides before removal. It then opens 300 real detail windows, varying when it closes the previous window. It checks that old windows disappear and the main window minimizes, restores and closes. A separate thread asks the main window for its size every 200 ms. Ten seconds without a reply after startup or 30 seconds without progress fails the test with the last completed round.
+
+This checks NinjaLooter's own window responsiveness. Check the Windows Alt+Tab switcher separately during a run. A passing run cannot establish what caused the reported raid freeze.
+
 ## Audio checks
 
 `cargo test -p ninjalooter audio::` feeds a drop and a raid tick through the log monitor, advances the auction and reminder clocks, and checks the four expected recordings through a Rodio mixer. The stress test plays 10,000 short custom WAV cues into one in-memory output, then simulates a device failure, a failed reconnect and recovery. A separate test switches the default between two working outputs and checks that a failed switch is retried on the next cue. These checks need no audio hardware.

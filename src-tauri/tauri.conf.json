@@ -23,7 +23,7 @@
       }, {
         "identifier": "detail-windows",
         "windows": ["detail-*"],
-        "permissions": ["core:event:default", "core:window:allow-set-theme", "core:window:allow-destroy"]
+        "permissions": ["core:event:default", "core:window:allow-set-theme"]
       }],
       "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'"
     }

@@ -1,6 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { getCurrentWindow } from "@tauri-apps/api/window";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import "./styles/attendance.css";
 import { Button } from "./components";
 import {
@@ -73,16 +78,43 @@ function AddPlayer({ id, close }: { id: string; close: () => void }) {
   );
 }
 export function AttendanceDetail({ id }: { id: string }) {
-  const { data } = useRaid();
+  const { data, error } = useRaid();
   const tick = data.raid.ticks.find((t) => t.id === id);
+  const editor = useRef<() => Promise<boolean>>(null);
+  useEffect(() => {
+    // A record can disappear while the window is open. The close handler
+    // still works, and a failed save leaves the editor available for retry.
+    let closing = false;
+    const channel = new Channel<null>(async () => {
+      if (closing) return;
+      closing = true;
+      try {
+        if (editor.current && !(await editor.current())) {
+          closing = false;
+          return;
+        }
+        await invoke("close_attendance");
+      } catch (e) {
+        closing = false;
+        error(e);
+      }
+    });
+    void invoke("register_attendance_close", { channel }).catch(error);
+  }, [error]);
   return tick ? (
-    <TickEditor tick={tick} />
+    <TickEditor tick={tick} saveOnClose={editor} />
   ) : (
     <p role="alert">This attendance record is no longer available.</p>
   );
 }
-function TickEditor({ tick }: { tick: Tick }) {
-  const { act, data, error } = useRaid();
+function TickEditor({
+  tick,
+  saveOnClose,
+}: {
+  tick: Tick;
+  saveOnClose: Ref<() => Promise<boolean>>;
+}) {
+  const { act, data } = useRaid();
   const id = tick.id;
   const [selected, select] = useState("");
   const [adding, add] = useState(false);
@@ -107,18 +139,7 @@ function TickEditor({ tick }: { tick: Tick }) {
       });
     return saving.current;
   };
-  const saveOnClose = useRef(save);
-  saveOnClose.current = save;
-  useEffect(() => {
-    const win = getCurrentWindow();
-    const unlisten = win.onCloseRequested(async (event) => {
-      event.preventDefault();
-      if (await saveOnClose.current()) await win.destroy().catch(error);
-    });
-    return () => {
-      void unlisten.then((off) => off()).catch(error);
-    };
-  }, [error]);
+  useImperativeHandle(saveOnClose, () => save);
   const byGuild = new Map(
     data.alliances.flatMap((a) => a.guilds.map((g) => [g, a.name] as const)),
   );
