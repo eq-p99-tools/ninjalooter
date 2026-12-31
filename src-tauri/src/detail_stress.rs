@@ -120,8 +120,11 @@ fn desktop(tx: Sender<Progress>) -> Result<()> {
     let home = tempfile::tempdir()?;
     let mut session = Session::open(home.path().to_owned())?;
     session.configure([("confirm_exit".into(), "false".into())].into())?;
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../ninjalooter/tests/fixtures/python_state.json");
+    let fixture = home.path().join("python_state.json");
+    std::fs::write(
+        &fixture,
+        include_bytes!("../../ninjalooter/tests/fixtures/python_state.json"),
+    )?;
     session.engine.raid = storage::Save::read(&fixture)?.raid;
     let ready = tx.clone();
     let app = tauri::Builder::default()
