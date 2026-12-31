@@ -63,7 +63,12 @@ class BiddingFrame(QWidget):
 
         self.pending_list = ObjectTableView(
             columns=[
-                ColumnDefn("Report Time", "timestamp", width=170),
+                ColumnDefn(
+                    "Report Time",
+                    lambda x: x.timestamp_dt,
+                    width=170,
+                    string_converter=lambda x: x.timestamp or "",
+                ),
                 ColumnDefn("Reporter", "reporter", width=95),
                 ColumnDefn("Item", "name", width=225),
                 ColumnDefn("Min. DKP", lambda x: str(x.min_dkp()), width=63, center=True),
@@ -821,7 +826,12 @@ class IgnoredItemsWindow(QWidget):
 
         self.ignored_list = ObjectTableView(
             columns=[
-                ColumnDefn("Report Time", "timestamp", width=170),
+                ColumnDefn(
+                    "Report Time",
+                    lambda x: x.timestamp_dt,
+                    width=170,
+                    string_converter=lambda x: x.timestamp or "",
+                ),
                 ColumnDefn("Reporter", "reporter", width=80),
                 ColumnDefn("Item", "name", width=178),
                 ColumnDefn("Restrictions", lambda x: x.classes(), width=85),
