@@ -125,7 +125,12 @@ class AttendanceFrame(QWidget):
 
         self.creditt_list = ObjectTableView(
             columns=[
-                ColumnDefn("Time", "time", width=160),
+                ColumnDefn(
+                    "Time",
+                    lambda x: x.time_dt,
+                    width=160,
+                    string_converter=lambda x: x.time or "",
+                ),
                 ColumnDefn("From", "user", width=120),
                 ColumnDefn("Message", "message", width=350),
                 ColumnDefn("\u2713", lambda x: "\u2713" if x.applied else "", width=30),
@@ -161,7 +166,12 @@ class AttendanceFrame(QWidget):
 
         self.gratss_list = ObjectTableView(
             columns=[
-                ColumnDefn("Time", "time", width=160),
+                ColumnDefn(
+                    "Time",
+                    lambda x: x.time_dt,
+                    width=160,
+                    string_converter=lambda x: x.time or "",
+                ),
                 ColumnDefn("From", "user", width=120),
                 ColumnDefn("Message", "message", width=350),
             ],

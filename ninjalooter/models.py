@@ -738,6 +738,20 @@ class Raid(DictEquals):
         return "\n".join([str(g) for g in self.groups])
 
 
+def parse_eq_time(value):
+    """Parsed datetime for chronological sorting (None when absent or unparsable).
+
+    Log-derived times are asctime strings like "Mon Aug 17 07:15:39 2020";
+    comparing them as text sorts by weekday name (#10).
+    """
+    if not value:
+        return None
+    try:
+        return dateutil.parser.parse(value)
+    except (OverflowError, ValueError):
+        return None
+
+
 class CredittLog(DictEquals):
     time = None
     user = None
@@ -763,6 +777,11 @@ class CredittLog(DictEquals):
         """Best-guess player name for Apply dialog -- defaults to sender."""
         return self.user
 
+    @property
+    def time_dt(self):
+        """Parsed time for chronological sorting."""
+        return parse_eq_time(self.time)
+
 
 class GratssLog(DictEquals):
     time = None
@@ -775,6 +794,11 @@ class GratssLog(DictEquals):
         self.user = user
         self.message = message
         self.raw_message = raw_message
+
+    @property
+    def time_dt(self):
+        """Parsed time for chronological sorting."""
+        return parse_eq_time(self.time)
 
     def target(self) -> str:
         try:
@@ -911,6 +935,11 @@ class ItemDrop(DictEquals):
         if minimum == MIN_DKP_UNKNOWN:
             return "???"
         return minimum
+
+    @property
+    def timestamp_dt(self):
+        """Parsed timestamp for chronological sorting."""
+        return parse_eq_time(self.timestamp)
 
     def __str__(self):
         return "{name} ({reporter} @ {time})".format(name=self.name, reporter=self.reporter, time=self.timestamp)

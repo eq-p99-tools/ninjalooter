@@ -70,6 +70,45 @@ class TestActiveAuctionOrder(base.NLTestBase):
         self.assertEqual(["Late", "Early", "Mid"], _visual_names(self.view))
 
 
+class TestReportTimeSort(base.NLTestBase):
+    def setUp(self):
+        super().setUp()
+        self.view = ObjectTableView(
+            columns=[
+                ColumnDefn(
+                    "Report Time",
+                    lambda x: x.timestamp_dt,
+                    width=170,
+                    string_converter=lambda x: x.timestamp or "",
+                )
+            ]
+        )
+        self.addCleanup(self.view.deleteLater)
+        self.late_friday = models.ItemDrop("Late Friday", "Jim", "Fri Aug 14 20:15:33 2020")
+        self.saturday = models.ItemDrop("Saturday", "Jim", "Sat Aug 08 09:00:00 2020")
+        self.early_friday = models.ItemDrop("Early Friday", "Jim", "Fri Aug 07 07:00:00 2020")
+        self.view.sortByColumn(0, Qt.SortOrder.AscendingOrder)
+        self.view.set_objects([self.late_friday, self.saturday, self.early_friday])
+
+    def _names(self):
+        proxy = self.view.proxy_model
+        model = self.view.object_model
+        names = []
+        for row in range(proxy.rowCount()):
+            source = proxy.mapToSource(proxy.index(row, 0))
+            names.append(model.get_object(source.row()).name)
+        return names
+
+    def test_sorts_chronologically_across_weeks(self):
+        # Text sort groups the two Fridays first (Early Friday, Late Friday,
+        # Saturday) because the log time is an asctime string (#10)
+        self.assertEqual(["Early Friday", "Saturday", "Late Friday"], self._names())
+
+    def test_cell_text_still_shows_the_raw_log_timestamp(self):
+        text = self.view.object_model.index(0, 0).data(Qt.ItemDataRole.DisplayRole)
+        self.assertEqual("Fri Aug 14 20:15:33 2020", text)
+
+
 def _click_header(view, section):
     header = view.horizontalHeader()
     x = header.sectionViewportPosition(section) + header.sectionSize(section) // 2

@@ -115,6 +115,22 @@ class TestModels(base.NLTestBase):
         self.assertIsInstance(loaded, models.KillTimer)
         self.assertIsNone(loaded.zone)
 
+    def test_ItemDrop_timestamp_dt(self):
+        item = models.ItemDrop("Copper Disc", "Bob", "Mon Aug 17 07:15:39 2020")
+        self.assertEqual(
+            datetime.datetime(2020, 8, 17, 7, 15, 39), item.timestamp_dt)
+        # keep the raw log string for display and clipboard text
+        self.assertEqual("Mon Aug 17 07:15:39 2020", item.timestamp)
+
+    def test_parse_eq_time_garbage_is_none(self):
+        self.assertIsNone(models.ItemDrop("Copper Disc", "Bob", "ts").timestamp_dt)
+        self.assertIsNone(models.ItemDrop("Copper Disc", "Bob", None).timestamp_dt)
+        self.assertIsNone(models.CredittLog("ts", "Bob", "msg", "raw").time_dt)
+        self.assertIsNone(models.GratssLog("ts", "Bob", "msg", "raw").time_dt)
+        self.assertEqual(
+            datetime.datetime(2020, 8, 17, 7, 15, 39),
+            models.CredittLog("Mon Aug 17 07:15:39 2020", "Bob", "msg", "raw").time_dt)
+
     def test_ItemDrop_model(self):
         # ItemDrops just use string-times
         # This item is for BRD and CLR, and is droppable with min_dkp 3
