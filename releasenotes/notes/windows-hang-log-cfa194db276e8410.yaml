@@ -1,2 +1,2 @@
 fixes:
-  - "On Windows, NinjaLooter logs an unresponsive window in `ninjalooter.log` and disables the Windows stand-in that can block Alt+Tab. If a frozen window won’t close, use **Ctrl+Shift+Esc** and **End task** in Task Manager, which can lose unsaved changes."
+  - "If NinjaLooter freezes on Windows, **Alt+Tab** keeps working and NinjaLooter logs the hang in `ninjalooter.log` after five seconds. While it stays frozen, the only way to close it is **Task Manager** (**Ctrl+Shift+Esc**) → **End task**. You may lose unsaved changes."

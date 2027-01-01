@@ -1,2 +1,2 @@
 fixes:
-  - "Closing a detail window while another opens now waits to remove the hidden window until creation finishes. This avoids a possible freeze."
+  - "Fixed a freeze that could happen when you closed a bid, attendance or ignored-items window while opening another."
