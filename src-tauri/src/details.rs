@@ -77,6 +77,7 @@ impl Details {
     }
 
     fn hide(&self, window: &Window) -> tauri::Result<()> {
+        let _activity = window_watch::RETIRE.enter();
         window.hide()?;
         let now = self.queue.lock().unwrap().retire(window.label());
         if now {
@@ -86,6 +87,7 @@ impl Details {
     }
 
     fn destroy(&self, app: &AppHandle, label: &str) {
+        let _activity = window_watch::DESTROY.enter();
         if let Some(window) = app.get_webview_window(label) {
             match window.destroy() {
                 Ok(()) => return,
@@ -107,6 +109,7 @@ impl Details {
         let label = window.label();
         match event {
             WindowEvent::CloseRequested { api, .. } => {
+                let _activity = window_watch::RETIRE.enter();
                 api.prevent_close();
                 if self.retiring(label) {
                     return;
@@ -122,6 +125,7 @@ impl Details {
                 }
             }
             WindowEvent::Destroyed => {
+                let _activity = window_watch::DESTROY.enter();
                 let editor = self.editors.lock().unwrap().remove(label);
                 drop(editor);
                 self.release(label);

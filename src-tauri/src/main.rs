@@ -31,6 +31,7 @@ use tauri::{
     AppHandle, Emitter, Manager, State,
 };
 use tauri_plugin_notification::NotificationExt;
+use window_watch as watch;
 
 type Reply<T> = Result<T, String>;
 #[derive(Clone)]
@@ -93,6 +94,7 @@ impl Desktop {
         }
         // Wait for a pending batch to reach the raid before taking the save lock.
         // Never join the monitor thread here: it can be waiting for the UI thread.
+        let _saving = watch::FLUSH.enter();
         let _reader = self.reader.lock().expect("log reader");
         let _writer = self.writer.lock().expect("save writer");
         let mut session = self.lock();
@@ -120,20 +122,24 @@ async fn background<T: Send + 'static>(
 
 #[tauri::command]
 fn snapshot(state: State<Desktop>, since: Option<u64>) -> Option<Value> {
+    let _activity = watch::SNAPSHOT.enter();
     let s = state.lock();
     (Some(s.revision) != since).then(|| s.snapshot())
 }
 #[tauri::command]
 fn get_recent_logs(state: State<Desktop>, limit: usize, min_level: String) -> Value {
+    let _activity = watch::LOGS.enter();
     let s = state.lock();
     json!({"lines":s.logs.recent_at_level(&min_level,limit.min(25000)),"file_path":s.root.join("ninjalooter.log")})
 }
 #[tauri::command]
 fn clear_logs(state: State<Desktop>) {
+    let _activity = watch::LOGS.enter();
     state.lock().logs.clear();
 }
 #[tauri::command]
 fn view(state: State<Desktop>, changes: serde_json::Map<String, Value>) -> Reply<()> {
+    let _activity = watch::VIEW.enter();
     let mut s = state.editing().map_err(|e| e.to_string())?;
     if let Some(v) = s.view.as_object_mut() {
         v.extend(changes);
@@ -388,6 +394,7 @@ async fn open_detail(
             out
         });
         let label = format!("detail-{kind}-{key}");
+        let _opening = watch::OPEN.enter();
         d.details.open(&app, || {
             if let Some(existing) = app.get_webview_window(&label) {
                 existing.show()?;
@@ -398,6 +405,7 @@ async fn open_detail(
             let main = app
                 .get_webview_window("main")
                 .context("Missing main window")?;
+            let _creating = watch::BUILD.enter();
             tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
                 .parent(&main)?
                 .title(title)
@@ -483,6 +491,7 @@ fn install_verified(d: &Desktop, tag: String) -> Result<String> {
     }
 }
 fn focus(app: &AppHandle) {
+    let _activity = watch::FOCUS.enter();
     for (label, window) in app.webview_windows() {
         if label.starts_with("detail-") && !app.state::<Desktop>().details.retiring(&label) {
             let _ = window.show();
@@ -495,6 +504,7 @@ fn focus(app: &AppHandle) {
     }
 }
 fn quit(app: &AppHandle) {
+    let _activity = watch::EXIT.enter();
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.close();
     }
@@ -505,6 +515,7 @@ fn exit_app(app: AppHandle) {
 }
 #[tauri::command]
 fn hide_to_tray(app: AppHandle) -> Reply<()> {
+    let _activity = watch::HIDE.enter();
     if app.try_state::<CheckMenuItem<tauri::Wry>>().is_none() {
         return Err("Tray unavailable".into());
     }
@@ -514,6 +525,7 @@ fn hide_to_tray(app: AppHandle) -> Reply<()> {
     Ok(())
 }
 fn sync_always_on_top(app: &AppHandle, d: &Desktop, top: bool) {
+    let _activity = watch::TOP.enter();
     // The preference is committed already. A child can close between enumeration
     // and the OS call. Keep updating the other windows and the tray either way.
     for (label, window) in app.webview_windows() {
@@ -559,6 +571,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.on_menu_event(|app, event| match event.id.as_ref() {
         "top" => {
+            let _activity = watch::TRAY.enter();
             let d = app.state::<Desktop>();
             let result = d.editing().and_then(|mut s| {
                 let value = !s.config.enabled("always_on_top");
@@ -592,6 +605,7 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 fn monitor_step(d: &Desktop, scan: bool) -> Result<()> {
+    let poll = watch::POLL.enter();
     let reader = d.reader.lock().expect("log reader");
     if d.closed.load(Ordering::Acquire) {
         return Ok(());
@@ -602,6 +616,8 @@ fn monitor_step(d: &Desktop, scan: bool) -> Result<()> {
         d.lock().apply_read(result)?;
     }
     drop(reader);
+    drop(poll);
+    let _saving = watch::SAVE.enter();
     let _writer = d.writer.lock().expect("save writer");
     let pending = d.lock().autosave();
     if let Some((revision, save, root)) = pending {
@@ -625,6 +641,7 @@ fn monitor(app: AppHandle, d: Desktop) {
             if !error.is_empty() {
                 d.lock().log("ERROR", &error);
             }
+            let _activity = watch::EMIT.enter();
             let _ = app.emit("monitor-failure", &error);
             last_error = error;
         }
@@ -638,6 +655,7 @@ fn monitor(app: AppHandle, d: Desktop) {
         };
         // Updating a native window can block on the UI thread. Release the session lock first.
         if let Some(label) = title_change {
+            let _activity = watch::TITLE.enter();
             if let Some(window) = app.get_webview_window("main") {
                 let title = format!(
                     "NinjaLooter EQ Raid Manager v{} - {label}",
@@ -652,6 +670,7 @@ fn monitor(app: AppHandle, d: Desktop) {
         if let Some(cfg) = cfg {
             for alert in alerts {
                 if cfg.enabled("alerts.text_enabled") {
+                    let _activity = watch::EMIT.enter();
                     let _ = app.emit("alert", format!("{} · {}", alert.title, alert.message));
                     let _ = app
                         .notification()
@@ -660,6 +679,7 @@ fn monitor(app: AppHandle, d: Desktop) {
                         .body(&alert.message)
                         .show();
                 }
+                let _activity = watch::AUDIO.enter();
                 if let Err(e) = audio::play(&mut sink, &cfg, &root, &alert) {
                     d.lock().log("WARN", format!("Alert audio failed: {e}"));
                 }
@@ -700,6 +720,7 @@ fn window_event(w: &tauri::Window, event: &tauri::WindowEvent) {
         return;
     }
     if matches!(event, tauri::WindowEvent::Destroyed) {
+        let _activity = watch::EXIT.enter();
         for (label, child) in w.app_handle().webview_windows() {
             if label.starts_with("detail-") {
                 let _ = child.destroy();
@@ -707,6 +728,7 @@ fn window_event(w: &tauri::Window, event: &tauri::WindowEvent) {
         }
     }
     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+        let _activity = watch::EXIT.enter();
         let d = w.state::<Desktop>();
         if !d.details.request_quit() {
             api.prevent_close();
@@ -746,6 +768,18 @@ fn window_event(w: &tauri::Window, event: &tauri::WindowEvent) {
     }
 }
 
+#[cfg(windows)]
+fn watch_main(window: &tauri::WebviewWindow, d: &Desktop) -> Result<()> {
+    let root = d.lock().root.clone();
+    watch::start(window.hwnd()?.0 as usize, d.closed.clone(), move |line| {
+        ninjalooter_runtime::session::window_diagnostic(
+            &root,
+            &format!("{line}, version={}", env!("CARGO_PKG_VERSION")),
+        );
+    })?;
+    Ok(())
+}
+
 fn main() {
     #[cfg(windows)]
     if std::env::args_os()
@@ -777,8 +811,15 @@ fn main() {
             let window = handle
                 .get_webview_window("main")
                 .context("Missing main window")?;
-            window.set_always_on_top(session.config.enabled("always_on_top"))?;
+            let top = session.config.enabled("always_on_top");
             let d = Desktop::new(session);
+            #[cfg(windows)]
+            if let Err(error) = watch_main(&window, &d) {
+                d.lock()
+                    .log("WARN", format!("Window watchdog unavailable: {error}"));
+            }
+            let _setup = watch::SETUP.enter();
+            window.set_always_on_top(top)?;
             app.manage(d.clone());
             if let Err(e) = tray(&handle) {
                 d.lock().log("WARN", format!("Tray unavailable: {e}"));
