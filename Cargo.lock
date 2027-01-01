@@ -2432,6 +2432,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tempfile",
+ "window-watch",
 ]
 
 [[package]]
@@ -5158,6 +5159,13 @@ dependencies = [
  "raw-window-handle",
  "windows-sys 0.61.2",
  "windows-version",
+]
+
+[[package]]
+name = "window-watch"
+version = "2.0.0-rc.12"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

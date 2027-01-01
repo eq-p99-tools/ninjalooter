@@ -17,6 +17,28 @@ use std::{
     time::{Duration, Instant},
 };
 
+// The window watchdog must be able to write even while the session is locked.
+fn append(root: &Path, timestamp: &str, level: &str, message: &str) {
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root.join("ninjalooter.log"))
+    {
+        let line = format!("{timestamp} [{level}] {message}\n");
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+/// File only. Never acquire the session or the UI's log buffer here.
+pub fn window_diagnostic(root: &Path, message: &str) {
+    append(
+        root,
+        &now().strftime("%H:%M:%S").to_string(),
+        "WARN",
+        message,
+    );
+}
+
 // Capture state under the session lock and run filesystem work after releasing it.
 pub struct LogRead {
     epoch: u64,
@@ -173,13 +195,7 @@ impl Session {
             message: message.into(),
         });
         if level != "DEBUG" {
-            if let Ok(mut file) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(self.root.join("ninjalooter.log"))
-            {
-                let _ = writeln!(file, "{timestamp} [{level}] {message}");
-            }
+            append(&self.root, &timestamp, level, message);
         }
     }
 

@@ -16,6 +16,7 @@ tauri = { version = "2", features = ["tray-icon", "image-ico"] }
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 ninjalooter-runtime = { path = "../crates/runtime" }
+window-watch = { path = "../crates/window-watch" }
 raid-core = { path = "../crates/raid-core" }
 serde_json.workspace = true
 anyhow = "1"

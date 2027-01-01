@@ -32,6 +32,42 @@ Raid comparisons retain entry order, roster order, winners, messages and log tim
 
 Qt runs its real widgets offscreen, with clipboard, tray, audio and release fetches isolated. Chromium renders the app from Rust snapshots with a simulated Tauri bridge. It checks the commands emitted by clicks against the actions exercised on the runtime. The suite aligns row selections for screenshots and compares table content, dimensions, visible rows, controls and theme on the seven shared tabs and four detail views. It allows the Rust status bar, compact timestamps, default attendance selections, extra columns and population ranges. Raid Groups remains excluded. The apps render their own diagnostic logs and the same synthetic release note. A passing run still leaves native dialogs, real clipboard and tray integration, operating-system scheduling and other display scales to desktop testing.
 
+## When NinjaLooter stops responding on Windows
+
+If NinjaLooter freezes, check `ninjalooter.log` next to the raid save for
+`Main window not responding` and, if it recovers, `Main window responding again`.
+The first line gives the Windows UI thread ID, visibility, minimized state,
+last instrumented UI operation and active operations across threads at
+both the first missed reply and the five-second warning. These
+are clues. An operation can be waiting for the thread that actually hung.
+The watchdog adds no raid names, paths, window titles or chat. It appends
+directly to the file, so these entries do not appear in the in-app viewer.
+
+On Windows 11 a stand-in for a hung foreground window blocked the Alt+Tab
+list in a controlled test, even when the original was minimized. To keep
+switching available, NinjaLooter calls
+[DisableProcessWindowsGhosting](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-disableprocesswindowsghosting)
+for its own GUI process. This lasts until exit and does not prevent a freeze.
+During a hang you lose the stand-in's move, minimize and close controls.
+The usual close request may wait in the message queue. If the window never
+recovers, press **Ctrl+Shift+Esc** and use **End task** in Task Manager.
+Unsaved changes can be lost.
+
+An independent thread sends a bounded `WM_NULL` to the main window once
+per second. It reports five seconds of unanswered probes once per outage.
+It never calls Tauri or locks the session. A page or worker that stalls
+while the window still pumps messages may go undetected.
+
+Run the logic tests with `cargo test --locked -p window-watch`. On a Windows
+desktop with WebView2, build the frontend with `pnpm build` and run this
+test in its own process. It deliberately stalls only its temporary window,
+checks the file with the session lock held and verifies recovery. Check
+Alt+Tab separately on a disposable desktop.
+
+```powershell
+cargo test --locked -p ninjalooter --features custom-protocol detail_stress::log_unresponsive_window -- --ignored --exact --nocapture
+```
+
 ## Detail windows on Windows
 
 Closing a bid, attendance or ignored-items window hides it and queues its removal. Attendance first saves the edited name and stays open if that fails. The next detail window waits for the previous removal to finish. This avoids dropping a webview while another is being created, the suspected freeze in [Tauri issue 16609](https://github.com/tauri-apps/tauri/issues/16609).

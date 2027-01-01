@@ -116,6 +116,68 @@ fn wait_for_removal(app: &AppHandle, label: &str) {
     }
 }
 
+fn wait_for_log(path: &std::path::Path, text: &str) -> String {
+    let started = Instant::now();
+    loop {
+        let log = std::fs::read_to_string(path).unwrap_or_default();
+        if log.contains(text) || started.elapsed() >= Duration::from_secs(12) {
+            return log;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+// Exercise the production probe in a disposable GUI process. Only the
+// fixture's window thread stops dispatching messages. No desktop input.
+#[test]
+#[ignore = "intentionally stalls a temporary minimized WebView2 window on Windows"]
+fn log_unresponsive_window() -> Result<()> {
+    let home = tempfile::tempdir()?;
+    let path = home.path().join("ninjalooter.log");
+    let session = Session::open(home.path().to_owned())?;
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        let result = tauri::Builder::default()
+            .any_thread()
+            .manage(Desktop::new(session))
+            .setup(move |app| {
+                let window = app.get_webview_window("main").unwrap();
+                window.minimize()?;
+                let desktop = app.state::<Desktop>();
+                watch_main(&window, &desktop)?;
+                {
+                    let _activity = watch::SNAPSHOT.enter();
+                    let _session = desktop.lock();
+                    // A diagnostic routed through Desktop::lock cannot
+                    // appear here. Keep the wait finite even on failure.
+                    let log = wait_for_log(&path, "Main window not responding");
+                    assert!(
+                        log.contains("snapshot") && log.contains("minimized=true"),
+                        "{log}"
+                    );
+                }
+                let app = app.handle().clone();
+                thread::spawn(move || {
+                    let log = wait_for_log(&path, "Main window responding again");
+                    let success = log.matches("Main window not responding").count() == 1
+                        && log.matches("Main window responding again").count() == 1;
+                    app.exit(i32::from(!success));
+                });
+                Ok(())
+            })
+            .build(tauri::generate_context!())
+            .map(|app| app.run_return(|_, _| {}))
+            .map_err(|error| error.to_string());
+        let _ = tx.send(result);
+    });
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(45))?
+            .map_err(anyhow::Error::msg)?,
+        0
+    );
+    Ok(())
+}
+
 fn desktop(tx: Sender<Progress>) -> Result<()> {
     let home = tempfile::tempdir()?;
     let mut session = Session::open(home.path().to_owned())?;
