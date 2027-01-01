@@ -93,6 +93,15 @@ mod monitor {
     }
 
     impl Monitor {
+        // Count unreported silence afresh. An outage already in the log
+        // stays the same one until the window answers.
+        fn pause(&mut self) {
+            if !self.reported {
+                self.missed = None;
+            }
+            self.previous_end = None;
+        }
+
         // A failed Win32 call need not be a timeout. Require a continuous
         // gap, log it once, and rearm on the next successful reply.
         pub(super) fn observe(
@@ -105,14 +114,14 @@ mod monitor {
             // the pause between probes. Give ordinary scheduling a second
             // of slack. A long probe supplies no usable evidence either way.
             if now.duration_since(started) > PROBE * 2 {
-                *self = Self::default();
+                self.pause();
                 return None;
             }
             if self
                 .previous_end
                 .is_some_and(|end| started.duration_since(end) > PROBE * 2)
             {
-                *self = Self::default();
+                self.pause();
             }
             self.previous_end = Some(now);
             if answered {
@@ -227,6 +236,25 @@ mod tests {
             assert!(monitor.observe(at(s), at(s + 1), false).is_none());
         }
         assert!(monitor.observe(at(26), at(27), false).is_some());
+    }
+
+    #[test]
+    fn a_slow_probe_or_sleep_neither_repeats_a_warning_nor_hides_the_recovery() {
+        let mut monitor = monitor::Monitor::default();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut warnings = 0;
+        // An hour of one hang, with every tenth probe delayed.
+        for s in (0..3600).step_by(10) {
+            for probe in 0..7 {
+                let line = monitor.observe(at(s + probe), at(s + probe + 1), false);
+                warnings += usize::from(line.is_some());
+            }
+            assert!(monitor.observe(at(s + 7), at(s + 10), false).is_none());
+        }
+        assert_eq!(warnings, 1);
+        let line = monitor.observe(at(7200), at(7200), true).unwrap();
+        assert!(line.contains("responding again"));
     }
 
     #[test]
