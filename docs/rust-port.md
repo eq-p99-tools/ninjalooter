@@ -40,7 +40,18 @@ The first line gives the Windows UI thread ID, visibility, minimized state,
 last instrumented UI operation and active operations across threads at
 both the first missed reply and the five-second warning. These
 are clues. An operation can be waiting for the thread that actually hung.
-The watchdog adds no raid names, paths, window titles or chat. It appends
+
+The next line, `Main window wait chain`, gives a Windows
+[wait chain](https://learn.microsoft.com/en-us/windows/win32/api/wct/nf-wct-getthreadwaitchain)
+for the UI thread at the warning. Read left to right to see what each thread
+was waiting on, including sent messages, COM calls and locks. Thread nodes
+include thread and process IDs and the executable's filename when available.
+`cycle=true` means Windows detected a circular wait. `no observed wait`
+can mean the thread was busy or Windows could not identify the wait.
+Limited access can shorten the chain. A failed query logs the Windows error
+number. The watchdog requests no extra privileges.
+
+The watchdog adds no raid names, paths, lock names, window titles or chat. It appends
 directly to the file, so these entries do not appear in the in-app viewer.
 
 On Windows 11 a stand-in for a hung foreground window blocked the Alt+Tab
@@ -55,13 +66,17 @@ Unsaved changes can be lost.
 
 An independent thread sends a bounded `WM_NULL` to the main window once
 per second. It reports five seconds of unanswered probes once per outage.
+If a one-second probe takes more than two seconds, the watchdog discards
+it and starts counting again. A pause longer than two seconds between
+probes also resets the count, so time asleep cannot trigger a warning.
 It never calls Tauri or locks the session. A page or worker that stalls
 while the window still pumps messages may go undetected.
 
 Run the logic tests with `cargo test --locked -p window-watch`. On a Windows
 desktop with WebView2, build the frontend with `pnpm build` and run this
 test in its own process. It deliberately stalls only its temporary window,
-checks the file with the session lock held and verifies recovery. Check
+checks for one warning and one wait chain with the session lock held,
+then verifies a single recovery. Check
 Alt+Tab separately on a disposable desktop.
 
 ```powershell

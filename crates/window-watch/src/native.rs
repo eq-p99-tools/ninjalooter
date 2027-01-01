@@ -1,6 +1,8 @@
-//! The only native calls in the watchdog. No callbacks, input, window
-//! enumeration or handles to other processes.
+//! The watchdog's native boundary. Only probe our own main window.
+//! Wait-chain diagnostics use limited queries for executable names.
 #![allow(unsafe_code)]
+mod chain;
+pub(super) use chain::register_com;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     DisableProcessWindowsGhosting, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     SendMessageTimeoutW, SMTO_BLOCK, SMTO_ERRORONEXIT, WM_NULL,
@@ -50,6 +52,10 @@ impl Window {
             )
         };
         (owner(self.handle) == Some(self.thread)).then_some(result != 0)
+    }
+
+    pub(super) fn wait_chain(&self) -> String {
+        chain::describe(self.thread)
     }
 
     pub(super) fn state(&self) -> String {

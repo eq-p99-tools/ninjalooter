@@ -150,9 +150,12 @@ fn log_unresponsive_window() -> Result<()> {
                     let _session = desktop.lock();
                     // A diagnostic routed through Desktop::lock cannot
                     // appear here. Keep the wait finite even on failure.
-                    let log = wait_for_log(&path, "Main window not responding");
+                    let log = wait_for_log(&path, "Main window wait chain ");
                     assert!(
-                        log.contains("snapshot") && log.contains("minimized=true"),
+                        log.contains("snapshot")
+                            && log.contains("minimized=true")
+                            && (log.contains("Main window wait chain cycle=")
+                                || log.contains("Main window wait chain error=")),
                         "{log}"
                     );
                 }
@@ -160,6 +163,7 @@ fn log_unresponsive_window() -> Result<()> {
                 thread::spawn(move || {
                     let log = wait_for_log(&path, "Main window responding again");
                     let success = log.matches("Main window not responding").count() == 1
+                        && log.matches("Main window wait chain ").count() == 1
                         && log.matches("Main window responding again").count() == 1;
                     app.exit(i32::from(!success));
                 });

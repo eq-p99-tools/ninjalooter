@@ -83,10 +83,13 @@ pub fn context() -> String {
 mod monitor {
     use std::time::{Duration, Instant};
 
+    pub(super) const PROBE: Duration = Duration::from_secs(1);
+
     #[derive(Default)]
     pub(super) struct Monitor {
         missed: Option<(Instant, String)>,
         reported: bool,
+        previous_end: Option<Instant>,
     }
 
     impl Monitor {
@@ -98,6 +101,20 @@ mod monitor {
             now: Instant,
             answered: bool,
         ) -> Option<String> {
+            // Sleep or a suspended process can stretch either the probe or
+            // the pause between probes. Give ordinary scheduling a second
+            // of slack. A long probe supplies no usable evidence either way.
+            if now.duration_since(started) > PROBE * 2 {
+                *self = Self::default();
+                return None;
+            }
+            if self
+                .previous_end
+                .is_some_and(|end| started.duration_since(end) > PROBE * 2)
+            {
+                *self = Self::default();
+            }
+            self.previous_end = Some(now);
             if answered {
                 let (start, _) = self.missed.take()?;
                 if !std::mem::take(&mut self.reported) {
@@ -116,6 +133,9 @@ mod monitor {
                 return None;
             }
             self.reported = true;
+            // Writing the warning and querying Windows can themselves be
+            // slow. Do not mistake that work for sleep and warn twice.
+            self.previous_end = None;
             Some(format!(
                 "Main window not responding for {} ms, first miss ({first}), now ({})",
                 gap.as_millis(),
@@ -144,10 +164,11 @@ pub fn start(
     thread::Builder::new()
         .name("window-watch".into())
         .spawn(move || {
+            native::register_com();
             let mut monitor = monitor::Monitor::default();
             while !closed.load(Relaxed) {
                 let began = Instant::now();
-                let Some(ok) = window.responds(1000) else {
+                let Some(ok) = window.responds(monitor::PROBE.as_millis() as u32) else {
                     return;
                 };
                 if closed.load(Relaxed) {
@@ -155,9 +176,12 @@ pub fn start(
                 }
                 if let Some(line) = monitor.observe(began, Instant::now(), ok) {
                     log(&format!("{line}, {}", window.state()));
+                    if !ok {
+                        log(&window.wait_chain());
+                    }
                 }
                 if ok || began.elapsed() < Duration::from_millis(500) {
-                    thread::sleep(Duration::from_secs(1));
+                    thread::sleep(monitor::PROBE);
                 }
             }
         })?;
@@ -174,24 +198,54 @@ mod tests {
         let mut monitor = monitor::Monitor::default();
         let start = Instant::now();
         let at = |s| start + Duration::from_secs(s);
-        assert!(monitor.observe(start, at(4), false).is_none());
+        for s in 0..4 {
+            assert!(monitor.observe(at(s), at(s + 1), false).is_none());
+        }
         assert!(monitor.observe(at(4), at(4), true).is_none());
         let outer = BUILD.enter();
         let inner = BUILD.enter();
         drop(inner);
-        assert!(monitor.observe(at(5), at(9), false).is_none());
+        for s in 5..9 {
+            assert!(monitor.observe(at(s), at(s + 1), false).is_none());
+        }
         drop(outer);
         assert!(!context().contains("create webview"));
         let _restoring = FOCUS.enter();
         let line = monitor.observe(at(9), at(10), false).unwrap();
         assert!(line.contains("5000 ms") && line.contains("create webview"));
         assert!(line.contains("restore/focus"));
-        assert!(monitor.observe(at(10), at(20), false).is_none());
+        // The wait-chain query itself took three seconds.
+        for s in 13..20 {
+            assert!(monitor.observe(at(s), at(s + 1), false).is_none());
+        }
         assert!(monitor
             .observe(at(20), at(21), true)
             .unwrap()
             .contains("16000 ms"));
         assert!(monitor.observe(at(21), at(22), true).is_none());
-        assert!(monitor.observe(at(22), at(27), false).is_some());
+        for s in 22..26 {
+            assert!(monitor.observe(at(s), at(s + 1), false).is_none());
+        }
+        assert!(monitor.observe(at(26), at(27), false).is_some());
+    }
+
+    #[test]
+    fn sleep_during_or_between_probes_requires_five_fresh_seconds() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        for suspended_probe in [Some(false), Some(true), None] {
+            let mut monitor = monitor::Monitor::default();
+            for s in 0..4 {
+                assert!(monitor.observe(at(s), at(s + 1), false).is_none());
+            }
+            if let Some(answer) = suspended_probe {
+                assert!(monitor.observe(at(4), at(3604), answer).is_none());
+            }
+            for s in 3604..3608 {
+                assert!(monitor.observe(at(s), at(s + 1), false).is_none());
+            }
+            let warning = monitor.observe(at(3608), at(3609), false).unwrap();
+            assert!(warning.contains("5000 ms"));
+        }
     }
 }
